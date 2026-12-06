@@ -20,12 +20,14 @@ const PORTAL_BASE_URL = 'http://localhost:3201'
 const FAILING_IMPACTS = new Set(['critical', 'serious'])
 
 async function expectAccessible(page: Page, surface: string) {
-  const { violations } = await new AxeBuilder({ page }).analyze()
-  const failing = violations.filter((v) => v.impact != null && FAILING_IMPACTS.has(v.impact))
-  expect(
-    failing.map((v) => `${v.id} (${v.impact}): ${v.help} - ${v.nodes.length} node(s)`),
-    `${surface}: serious/critical axe violations`,
-  ).toEqual([])
+  await test.step(surface, async () => {
+    const { violations } = await new AxeBuilder({ page }).analyze()
+    const failing = violations.filter((v) => v.impact != null && FAILING_IMPACTS.has(v.impact))
+    expect(
+      failing.map((v) => `${v.id} (${v.impact}): ${v.help} - ${v.nodes.length} node(s)`),
+      `${surface}: serious/critical axe violations`,
+    ).toEqual([])
+  })
 }
 
 async function pick(page: Page, testid: string) {
@@ -51,6 +53,8 @@ test.beforeEach(async ({ context, baseURL }) => {
 })
 
 test('workstation has no serious/critical axe violations', async ({ page }) => {
+  // Four full axe scans share one journey; keep every scan with the slow-test budget.
+  test.slow()
   await page.goto('/workstation')
   await expect(page.getByRole('heading', { name: 'Workstation' })).toBeVisible()
   // D1: the default landing is My Day - scan it first (grouped client cards

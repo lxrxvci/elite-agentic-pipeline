@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 
@@ -762,7 +762,7 @@ describe('contact_picker_never_duplicates_a_person - UI half (J1, C5)', () => {
     })
   })
 
-  it('an already-linked contact is excluded from further results', async () => {
+  it('an already-linked contact remains recommended but is greyed out and disabled', async () => {
     const search = vi.fn(async () => WREN_HIT)
     render(
       <Harness
@@ -772,9 +772,61 @@ describe('contact_picker_never_duplicates_a_person - UI half (J1, C5)', () => {
       />,
     )
     fireEvent.change(screen.getByTestId('contact-picker-input'), { target: { value: 'wren' } })
-    await waitFor(() => expect(search).toHaveBeenCalled(), { timeout: 2000 })
-    await screen.findByTestId('contact-picker-empty', undefined, { timeout: 2000 })
-    expect(screen.queryByTestId('contact-picker-option-contact-55')).toBeNull()
+    const option = await screen.findByTestId('contact-picker-option-contact-55', undefined, { timeout: 2000 })
+    expect(option).toHaveAttribute('aria-disabled', 'true')
+    expect(option).toHaveClass('cursor-not-allowed', 'opacity-50')
+    expect(option).toHaveTextContent('Already added to this intake')
+    expect(screen.queryByTestId('contact-picker-empty')).toBeNull()
+    fireEvent.click(option)
+    expect(answersNow().contacts).toHaveLength(1)
+  })
+
+  it('keeps an already-added contact greyed out before its database ID arrives', async () => {
+    const search = vi.fn(async () => ({
+      contacts: [{ ...WREN_HIT.contacts[0], id: -1 }],
+      clients: [],
+    }))
+    render(
+      <Harness
+        q={findQuestion('entity', 'contacts')!}
+        initial={{ contacts: [{ contactId: null, firstName: 'Wren', lastName: 'Okafor' }] }}
+        contactSearch={search}
+      />,
+    )
+    fireEvent.change(screen.getByTestId('contact-picker-input'), { target: { value: 'Wren Okafor' } })
+    const option = await screen.findByTestId('contact-picker-option-contact--1', undefined, { timeout: 2000 })
+    expect(option).toHaveAttribute('aria-disabled', 'true')
+    expect(option).toHaveTextContent('Already added to this intake')
+    fireEvent.click(option)
+    expect(answersNow().contacts).toHaveLength(1)
+    expect(answersNow().contacts?.[0].contactId).toBeNull()
+  })
+
+  it('keeps a distinct same-name contact selectable without changing recommendation order', async () => {
+    const search = vi.fn(async () => ({
+      contacts: [
+        WREN_HIT.contacts[0],
+        { ...WREN_HIT.contacts[0], id: 56, email: 'wren@distinct.example' },
+      ],
+      clients: [],
+    }))
+    render(
+      <Harness
+        q={findQuestion('entity', 'contacts')!}
+        initial={{ contacts: [{ contactId: 55, firstName: 'Wren', lastName: 'Okafor' }] }}
+        contactSearch={search}
+      />,
+    )
+    fireEvent.change(screen.getByTestId('contact-picker-input'), { target: { value: 'wren' } })
+    const existing = await screen.findByTestId('contact-picker-option-contact-55', undefined, { timeout: 2000 })
+    const distinct = screen.getByTestId('contact-picker-option-contact-56')
+    expect(existing).toHaveAttribute('aria-disabled', 'true')
+    expect(distinct).not.toHaveAttribute('aria-disabled')
+    const options = within(screen.getByTestId('contact-picker-listbox')).getAllByRole('option')
+    expect(options.slice(1)).toEqual([existing, distinct])
+    fireEvent.click(distinct)
+    expect(answersNow().contacts).toHaveLength(2)
+    expect(answersNow().contacts?.[1].contactId).toBe(56)
   })
 })
 
