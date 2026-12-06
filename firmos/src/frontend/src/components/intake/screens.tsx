@@ -1511,10 +1511,20 @@ export function RepeatableScreen({
           phone: hit.phone,
           relationshipType: 'related',
         }
+    const existingIndex = items.findIndex((existing) => existing.contactId === hit.id)
+    const draftChanges = Object.fromEntries(
+      Object.entries(draft).filter(([, fieldValue]) => fieldValue != null && fieldValue !== ''),
+    )
+    const nextItems = existingIndex >= 0
+      ? items.map((existing, index) => index === existingIndex
+        ? { ...existing, ...draftChanges, contactId: hit.id }
+        : existing)
+      : [...items, item]
     setError(null)
     setDuplicateHits([])
     setCreateRequested(false)
-    onCommit([...items, item])
+    setDraft(q.id === 'reports' ? { isCommon: false } : {})
+    onCommit(nextItems)
   }
 
   const addAnother = async (allowDistinct = false) => {
@@ -1536,8 +1546,12 @@ export function RepeatableScreen({
       if (searchFirst && contactSearch && draft.contactId == null && !allowDistinct && name) {
         setCheckingDuplicates(true)
         const results = await contactSearch(name)
+        if (!results) {
+          setError('Could not check for an existing contact. Try again before adding this person.')
+          return
+        }
         const folded = name.replace(/\s+/g, ' ').toLocaleLowerCase()
-        const matches = (results?.contacts ?? []).filter(
+        const matches = results.contacts.filter(
           (hit) => hit.name.replace(/\s+/g, ' ').toLocaleLowerCase() === folded,
         )
         if (matches.length > 0) {
@@ -1711,6 +1725,13 @@ export function RepeatableScreen({
                   placeholder="Search people already on file…"
                   createLabel={(name) => `Add "${name || 'new'}" as a new contact`}
                   onPick={commitContact}
+                  onOpenChange={(open) => {
+                    if (open && searchFirst) {
+                      setError(null)
+                      setDuplicateHits([])
+                      setCreateRequested(false)
+                    }
+                  }}
                   onCreateNew={searchFirst ? (name) => {
                     const [firstName, ...rest] = name.trim().split(/\s+/)
                     setError(null)
@@ -1729,12 +1750,12 @@ export function RepeatableScreen({
             {duplicateHits.length > 0 && (
               <div className="mb-3 rounded-md border border-status-waiting-client bg-muted p-3" role="alert" data-testid="duplicate-contact-choice">
                 <p className="text-sm font-medium">A matching person is already on file.</p>
-                <p className="mt-1 text-xs text-muted-foreground">Link an existing record or explicitly create a different person.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Merge this entry with the existing contact, or explicitly create a different person.</p>
                 <ul className="mt-3 space-y-2">
                   {duplicateHits.map((hit) => (
                     <li key={`${hit.kind}-${hit.id}`} className="flex flex-wrap items-center gap-2">
                       <span className="min-w-0 flex-1 text-sm">{hit.name}</span>
-                      <Button type="button" size="sm" variant="outline" onClick={() => commitContact(hit)}>Use this contact</Button>
+                      <Button type="button" size="sm" variant="outline" onClick={() => commitContact(hit)}>Merge with existing contact</Button>
                     </li>
                   ))}
                 </ul>

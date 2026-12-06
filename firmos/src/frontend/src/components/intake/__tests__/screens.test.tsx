@@ -703,13 +703,25 @@ describe('contact_picker_never_duplicates_a_person - UI half (J1, C5)', () => {
     expect(listbox.firstElementChild).toHaveAttribute('data-testid', 'contact-picker-add-toggle')
     fireEvent.click(screen.getByTestId('contact-picker-add-toggle'))
     fireEvent.change(screen.getByTestId('contact-picker-add-input'), { target: { value: 'Wren Okafor' } })
+    expect(screen.queryByLabelText('First name')).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('contact-picker-add-submit'))
     expect(await screen.findByLabelText('First name')).toHaveValue('Wren')
     expect(screen.getByLabelText('Last name')).toHaveValue('Okafor')
     expect(answersNow().contacts ?? []).toHaveLength(0)
+
+    fireEvent.click(screen.getByTestId('contact-picker-input'))
+    expect(screen.queryByLabelText('First name')).not.toBeInTheDocument()
+    fireEvent.keyDown(screen.getByTestId('contact-picker-input'), { key: 'Escape' })
+    expect(screen.queryByLabelText('First name')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('contact-picker-input'))
+    fireEvent.click(screen.getByTestId('contact-picker-add-toggle'))
+    fireEvent.change(screen.getByTestId('contact-picker-add-input'), { target: { value: 'Matt Baker' } })
+    fireEvent.click(screen.getByTestId('contact-picker-add-submit'))
+    expect(await screen.findByLabelText('First name')).toHaveValue('Matt')
+    expect(screen.getByLabelText('Last name')).toHaveValue('Baker')
   })
 
-  it('requires confirmation before creating a same-name contact', async () => {
+  it('requests a merge before creating a same-name contact', async () => {
     const search = vi.fn(async () => WREN_HIT)
     render(<Harness q={findQuestion('entity', 'contacts')!} initial={{}} contactSearch={search} />)
     fireEvent.click(screen.getByTestId('contact-picker-input'))
@@ -719,8 +731,35 @@ describe('contact_picker_never_duplicates_a_person - UI half (J1, C5)', () => {
     fireEvent.click(await screen.findByTestId('add-another'))
     expect(await screen.findByTestId('duplicate-contact-choice')).toHaveTextContent('Wren Okafor')
     expect(answersNow().contacts ?? []).toHaveLength(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Use this contact' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Merge with existing contact' }))
+    expect(answersNow().contacts).toHaveLength(1)
     expect(answersNow().contacts?.[0]).toMatchObject({ contactId: 55, firstName: 'Wren', lastName: 'Okafor' })
+  })
+
+  it('merges an exact-name match into the existing intake item instead of appending it twice', async () => {
+    const search = vi.fn(async () => WREN_HIT)
+    render(
+      <Harness
+        q={findQuestion('entity', 'contacts')!}
+        initial={{ contacts: [{ contactId: 55, firstName: 'Wren', lastName: 'Okafor', email: 'wren@existing.example' }] }}
+        contactSearch={search}
+      />,
+    )
+    fireEvent.click(screen.getByTestId('contact-picker-input'))
+    fireEvent.click(await screen.findByTestId('contact-picker-add-toggle'))
+    fireEvent.change(screen.getByTestId('contact-picker-add-input'), { target: { value: 'Wren Okafor' } })
+    fireEvent.click(screen.getByTestId('contact-picker-add-submit'))
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '5035550182' } })
+    fireEvent.click(await screen.findByTestId('add-another'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Merge with existing contact' }))
+    expect(answersNow().contacts).toHaveLength(1)
+    expect(answersNow().contacts?.[0]).toMatchObject({
+      contactId: 55,
+      firstName: 'Wren',
+      lastName: 'Okafor',
+      email: 'wren@existing.example',
+      phone: '5035550182',
+    })
   })
 
   it('an already-linked contact is excluded from further results', async () => {
