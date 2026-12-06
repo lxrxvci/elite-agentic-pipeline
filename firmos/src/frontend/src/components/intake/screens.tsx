@@ -533,8 +533,8 @@ export function ServicesScreen({
               const factor = qualified ? qualifyingFactorFor(o.value, answers) : null
               return (
                 <li key={o.value} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start sm:justify-between" data-testid={`later-${o.value}`}>
-                  <span className="min-w-0 flex-1 break-words text-sm text-muted-foreground">{o.label}</span>
-                  <span className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
+                  <span className="min-w-0 flex-1 break-words text-sm text-muted-foreground sm:min-w-40">{o.label}</span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-1 sm:justify-end">
                     {/* L4 (G6): the real qualifying factor, linked back. */}
                     {factor && (
                       <button

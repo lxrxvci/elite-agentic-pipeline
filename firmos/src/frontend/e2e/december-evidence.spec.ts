@@ -264,8 +264,14 @@ test('December 3 visual evidence: intake, schedules, review, and pricing', async
     await shot(page, '12-vendor-sop-and-followup-workflow')
 
     await jump(page, 'services', 'services')
+    const merchantLabel = page.getByText('Merchant reconciliation', { exact: true })
+    await expect(merchantLabel).toBeVisible()
+    await page.setViewportSize({ width: 768, height: 1000 })
+    await expect.poll(() => merchantLabel.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(160)
+    await page.setViewportSize({ width: 1440, height: 1000 })
     await shot(page, '13-services-wrapping-and-real-estate-reason')
     await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => page.getByTestId('services-later-addons').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
     await shot(page, '14-services-wrapping-mobile')
     await page.setViewportSize({ width: 1440, height: 1000 })
 
