@@ -18,6 +18,7 @@ export function ContactPicker({
   search,
   onPick,
   onCreateNew,
+  onOpenChange,
   createLabel = (name) => `Add "${name}" as new`,
   placeholder = 'Start typing a name…',
   ariaLabel = 'Search existing contacts and clients',
@@ -29,6 +30,7 @@ export function ContactPicker({
   search: (query: string) => Promise<ContactLookupResults | null>
   onPick: (hit: ContactPickerHit) => void
   onCreateNew?: (name: string) => void | Promise<void>
+  onOpenChange?: (open: boolean) => void
   createLabel?: (name: string) => string
   placeholder?: string
   ariaLabel?: string
@@ -105,6 +107,7 @@ export function ContactPicker({
           setBusy(false)
           setResults({ contacts: [], clients: [] })
         }
+        onOpenChange?.(next)
       }}
       onAdd={onCreateNew ? async (name) => onCreateNew(name) : undefined}
       addLabel={createLabel}
