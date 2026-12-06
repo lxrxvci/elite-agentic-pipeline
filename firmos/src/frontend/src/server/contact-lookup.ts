@@ -1,7 +1,7 @@
 import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { clients, contactClientLinks, contacts } from "@/db/schema";
+import { clients, contactClientLinks, contacts, intakeContactLinks } from "@/db/schema";
 import type { ContactChannelLink } from "@/shared/lib/contact-channels";
 
 /**
@@ -67,9 +67,40 @@ export function contactIdentityKey(name: string, email: string | null | undefine
   return `${n}|${e}`;
 }
 
-export async function searchContactsAndClients(query: string, associationContactId?: number | null): Promise<ContactLookupResults> {
+export async function searchContactsAndClients(
+  query: string,
+  associationContactId?: number | null,
+  role?: "cpa",
+): Promise<ContactLookupResults> {
   const q = query.trim().replace(/\s+/g, " ");
   const pattern = `%${q.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+  const searchFilter = q === ""
+    ? undefined
+    : or(
+        ilike(contacts.entityName, pattern),
+        ilike(contacts.email, pattern),
+        ilike(contacts.phone, pattern),
+        sql`coalesce(${contacts.emails}::text, '') ilike ${pattern}`,
+        sql`coalesce(${contacts.phones}::text, '') ilike ${pattern}`,
+        sql`coalesce(${contacts.contactChannelLinks}::text, '') ilike ${pattern}`,
+        sql`btrim(concat_ws(' ', ${contacts.firstName}, ${contacts.lastName})) ilike ${pattern}`,
+        sql`btrim(concat_ws(' ', ${contacts.lastName}, ${contacts.firstName})) ilike ${pattern}`,
+      );
+  const roleFilter = role === "cpa"
+    ? sql`(
+        exists (
+          select 1 from ${contactClientLinks}
+          where ${contactClientLinks.contactId} = ${contacts.id}
+            and ${contactClientLinks.relationshipType} = 'cpa'
+        ) or exists (
+          select 1 from ${clients} where ${clients.cpaContactId} = ${contacts.id}
+        ) or exists (
+          select 1 from ${intakeContactLinks}
+          where ${intakeContactLinks.contactId} = ${contacts.id}
+            and ${intakeContactLinks.role} = 'cpa'
+        )
+      )`
+    : undefined;
 
   const contactRows = await db
     .select({
@@ -84,20 +115,7 @@ export async function searchContactsAndClients(query: string, associationContact
       contactChannelLinks: contacts.contactChannelLinks,
     })
     .from(contacts)
-    .where(
-      q === ""
-        ? undefined
-        : or(
-            ilike(contacts.entityName, pattern),
-            ilike(contacts.email, pattern),
-            ilike(contacts.phone, pattern),
-            sql`coalesce(${contacts.emails}::text, '') ilike ${pattern}`,
-            sql`coalesce(${contacts.phones}::text, '') ilike ${pattern}`,
-            sql`coalesce(${contacts.contactChannelLinks}::text, '') ilike ${pattern}`,
-            sql`btrim(concat_ws(' ', ${contacts.firstName}, ${contacts.lastName})) ilike ${pattern}`,
-            sql`btrim(concat_ws(' ', ${contacts.lastName}, ${contacts.firstName})) ilike ${pattern}`,
-          ),
-    )
+    .where(and(roleFilter, searchFilter))
     .orderBy(asc(contacts.entityName), asc(contacts.firstName), asc(contacts.lastName))
     .limit(LOOKUP_CAP * 2);
 

@@ -33,10 +33,8 @@ describe('entity-aware equity accounts', () => {
     expect(equitySeedPlan({ equitySetup: 'grouped', ...input })?.map((row) => row.name)).toEqual([names[2]])
   })
 
-  it('keeps legacy net-investment answers and legacy fallbacks', () => {
-    expect(equitySeedPlan({ equitySetup: 'breakdown', equityBreakdown: ['net_investment'] })).toEqual([
-      { type: 'other_equity', name: 'Net Investment Gain/Loss' },
-    ])
+  it('drops stale net-investment picks while keeping legacy fallbacks', () => {
+    expect(equitySeedPlan({ equitySetup: 'breakdown', equityBreakdown: ['net_investment'] })).toEqual([])
     expect(equitySeedPlan({ equitySetup: 'grouped' })?.map((row) => row.name)).toEqual(["Owner's Equity"])
   })
 })

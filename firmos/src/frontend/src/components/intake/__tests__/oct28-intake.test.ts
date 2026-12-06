@@ -14,7 +14,7 @@ describe('October 28 intake data capture', () => {
     expect(weekly).toEqual({ payrollPayWeekday: 5, payrollPayDates: [], payrollPeriods: [] })
 
     const semi = q.apply(base, { payrollFrequency: 'semi_monthly', payrollPayDate1: '15', payrollPayDate2: '30' })
-    expect(semi).toEqual({ payrollPayWeekday: null, payrollPayDates: [15, 30], payrollPeriods: [{ startDay: null, endDay: null, payDay: 15 }, { startDay: null, endDay: null, payDay: 30 }] })
+    expect(semi).toEqual({ payrollPayWeekday: null, payrollPayDates: [15, 0], payrollPeriods: [{ startDay: null, endDay: null, payDay: 15 }, { startDay: null, endDay: null, payDay: 0 }] })
 
     const monthly = q.apply(base, { payrollFrequency: 'monthly', payrollPayDate1: '10' })
     expect(monthly).toEqual({ payrollPayWeekday: null, payrollPayDates: [10], payrollPeriods: [{ startDay: null, endDay: null, payDay: 10 }] })
@@ -56,14 +56,13 @@ describe('October 28 intake data capture', () => {
     expect(q.summarize({ ...base, paymentMethods: ['card'], merchantAccounts: [{ name: 'Stripe' }], includeMerchantReconciliation: true })).toBe('Reconcile: Yes\nStripe')
   })
 
-  it('online access is review-only and never a wizard checkpoint', () => {
-    const chapter = findChapter('access')!
+  it('online access is consolidated in Balance Sheet review with no standalone chapter', () => {
     const answers = {
       ...base,
       checkingAccounts: [{ name: 'Chase Checking · 4411', accountType: 'checking', proofCategory: 'statement' }],
     } as WizardAnswers
-    expect(chapter.reviewOnly).toBe(true)
-    expect(visibleChapters(answers).map((entry) => entry.id)).toContain('access')
+    expect(findChapter('access')).toBeUndefined()
+    expect(visibleChapters(answers).map((entry) => entry.id)).not.toContain('access')
     expect(flattenScreens(answers).some((screen) => screen.kind === 'question' && screen.questionId === 'online-access')).toBe(false)
   })
 

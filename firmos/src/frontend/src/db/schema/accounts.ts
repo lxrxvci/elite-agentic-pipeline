@@ -224,6 +224,7 @@ export const properties = pgTable(
      * { land_value: { value: 120000, known: true }, … }.
      */
     depreciation: jsonb("depreciation"),
+    trackDepreciation: boolean("track_depreciation").notNull().default(false),
 
     // QuickBooks class mapping ($25/class in the pricing engine).
     qboClassName: text("qbo_class_name"),

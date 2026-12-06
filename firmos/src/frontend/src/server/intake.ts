@@ -3,6 +3,7 @@ import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { clientIntakes, clients, intakeOwners } from "@/db/schema";
 import type { RoutineSchedule } from "@/shared/lib/routine-schedule";
+import type { RealEstatePropertyInput } from "@/shared/lib/real-estate";
 
 /**
  * Intake CRUD + lifecycle (HANDOFF §6.8, routes_intake.py).
@@ -91,8 +92,8 @@ export interface IntakeAccountInput {
   /**
    * 3B (01:18:40): the intake's "grant us login access" per-account flag.
    * Conversion opens an expected-credential vault slot for each flagged
-   * account; the client fills it in the portal. I3: set from the money
-   * mini-forms or the online-access checklist screen.
+   * account; the client fills it in the portal. Set from the account
+   * mini-forms and summarized in Balance Sheet review.
    */
   grantLoginAccess?: boolean;
   /** I3 loans: the lender (free text) and an optional current balance.
@@ -194,6 +195,7 @@ export interface IntakeCustomRuleInput {
   scheduleType: "daily" | "weekly" | "monthly" | "quarterly" | "semi_annual" | "annual";
   daysOfWeek?: string | null;
   dayOfMonth?: number | null;
+  daysAfterPeriodEnd?: number | null;
   weekday?: number | null;
   weekOfMonth?: number | null;
   anchorMonth?: number | null;
@@ -360,12 +362,11 @@ export interface IntakeFormData {
   vehicleAssets?: IntakeAccountInput[];
   otherAssets?: IntakeAccountInput[];
   accountOverrides?: IntakeAccountOverrides;
-  // Step 3b - real estate (owner walkthrough: yes/no, count, types,
-  // depreciation buckets; conversion creates one property row per count)
   isRealEstateClient?: boolean;
+  realEstateProperties?: RealEstatePropertyInput[];
+  /** Legacy draft fields retained for migration into realEstateProperties. */
   propertyCount?: number | null;
   propertyTypes?: string[];
-  /** Canonical §20 depreciation field keys (land_value, building_value, ...). */
   depreciationTracking?: string[];
   // Step 4 - income and expenses
   merchantAccounts?: IntakeMerchantAccountInput[];

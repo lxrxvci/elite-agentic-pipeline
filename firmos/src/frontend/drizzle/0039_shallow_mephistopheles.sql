@@ -1,0 +1,1 @@
+ALTER TABLE "properties" ADD COLUMN "track_depreciation" boolean DEFAULT false NOT NULL;

@@ -34,6 +34,7 @@ export function toDomainRule(rule: {
   scheduleType: string;
   daysOfWeek: string | null;
   dayOfMonth: number | null;
+  daysAfterPeriodEnd: number | null;
   weekday: number | null;
   weekOfMonth: number | null;
   anchorMonth: number | null;
@@ -45,6 +46,7 @@ export function toDomainRule(rule: {
     schedule_type: rule.scheduleType,
     days_of_week: rule.daysOfWeek,
     day_of_month: rule.dayOfMonth,
+    days_after_period_end: rule.daysAfterPeriodEnd,
     weekday: rule.weekday,
     week_of_month: rule.weekOfMonth,
     anchor_month: rule.anchorMonth,

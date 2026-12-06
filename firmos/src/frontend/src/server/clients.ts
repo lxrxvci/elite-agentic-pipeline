@@ -341,24 +341,28 @@ function contactDisplayName(c: typeof contacts.$inferSelect): string {
 }
 
 export interface ContactClientRef {
+  linkId: number;
   clientId: number;
   clientName: string;
   relationshipType: string;
+  roleLabel: string | null;
 }
 
 export interface ContactListRow {
   id: number;
   name: string;
   type: string;
+  firstName: string | null;
+  lastName: string | null;
+  entityName: string | null;
   email: string | null;
   phone: string | null;
+  emails: string[];
+  phones: string[];
   clients: ContactClientRef[];
 }
 
-/**
- * The /contacts directory (§7): every contact with its client links. Read-
- * only; the linked-client names are what the page links through with.
- */
+/** Canonical contacts and their client relationships for the staff directory. */
 export async function listContacts(): Promise<{ rows: ContactListRow[] }> {
   await requireStaff();
 
@@ -366,10 +370,12 @@ export async function listContacts(): Promise<{ rows: ContactListRow[] }> {
     db.select().from(contacts).orderBy(asc(contacts.id)),
     db
       .select({
+        linkId: contactClientLinks.id,
         contactId: contactClientLinks.contactId,
         clientId: clients.id,
         clientName: clients.legalName,
         relationshipType: contactClientLinks.relationshipType,
+        roleLabel: contactClientLinks.roleLabel,
       })
       .from(contactClientLinks)
       .innerJoin(clients, eq(clients.id, contactClientLinks.clientId))
@@ -380,9 +386,11 @@ export async function listContacts(): Promise<{ rows: ContactListRow[] }> {
   for (const link of linkRows) {
     const list = linksByContact.get(link.contactId) ?? [];
     list.push({
+      linkId: link.linkId,
       clientId: link.clientId,
       clientName: link.clientName,
       relationshipType: link.relationshipType,
+      roleLabel: link.roleLabel,
     });
     linksByContact.set(link.contactId, list);
   }
@@ -391,8 +399,13 @@ export async function listContacts(): Promise<{ rows: ContactListRow[] }> {
     id: c.id,
     name: contactDisplayName(c),
     type: c.type,
+    firstName: c.firstName,
+    lastName: c.lastName,
+    entityName: c.entityName,
     email: c.email,
     phone: c.phone,
+    emails: c.emails ?? [],
+    phones: c.phones ?? [],
     clients: linksByContact.get(c.id) ?? [],
   }));
   rows.sort((a, b) => a.name.localeCompare(b.name));

@@ -6,6 +6,7 @@ import {
   type Month,
   type Quote,
   type QuoteLine,
+  type RetroactiveQuoteComponent,
 } from '@firmos/domain'
 
 import type { IntakeAccountInput } from '@/server/intake'
@@ -215,6 +216,13 @@ export interface EstimateLine {
   perMonth: number | null
 }
 
+export interface RetroComponentView {
+  key: string
+  name: string
+  detail: string
+  amount: number
+}
+
 export interface OneTimeItem {
   key: string
   name: string
@@ -226,6 +234,7 @@ export interface OneTimeItem {
   math: string | null
   /** Retro cleanup split by period (V7): one entry per calendar year. */
   periods: { label: string; months: number }[] | null
+  components?: RetroComponentView[]
 }
 
 export interface EstimateBucketGroup {
@@ -259,6 +268,31 @@ export interface BucketedEstimate {
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100
+
+function retroComponentViews(
+  components: RetroactiveQuoteComponent[],
+  months: number,
+  discountFactor: number,
+  target: number,
+): RetroComponentView[] {
+  const rows = components.map((component) => {
+    const unit = component.bucket === 'annual' ? 'yr' : component.bucket === 'quarterly' ? 'qtr' : 'mo'
+    const quantity = round2(component.quantity)
+    const rate = component.unitPrice ?? component.cycleNet
+    return {
+      key: component.serviceKey,
+      name: component.productName,
+      detail: `${quantity === 1 ? '' : `${quantity} × `}${formatMoney(rate)}/${unit} · ${formatMoney(component.monthlyRate)}/mo × ${months} month${months === 1 ? '' : 's'}`,
+      amount: round2(component.monthlyRate * months * discountFactor),
+    }
+  })
+  if (rows.length > 0) {
+    const allocated = rows.reduce((sum, row) => sum + row.amount, 0)
+    const last = rows[rows.length - 1]
+    last.amount = round2(last.amount + round2(target - allocated))
+  }
+  return rows
+}
 
 /** Effective-monthly normalization per the engine's own conventions. */
 function perMonthFor(line: QuoteLine, cycleNet: number | null, cycle: number): number | null {
@@ -541,15 +575,17 @@ export function buildBucketedEstimate(quote: Quote, answers: WizardAnswers, retr
       const discountFactor = retro.discountPercent != null ? 1 - retro.discountPercent / 100 : 1
       for (const p of retroPeriods(retro.startMonth, retro.months, retroSplit)) {
         const base = round2(p.months * retro.perMonthRate)
+        const amount = round2(base * discountFactor)
         retroItems.push({
           key: `retroactive_bookkeeping_${p.label}`,
           name: `${p.label} cleanup`,
-          amount: round2(base * discountFactor),
+          amount,
           standard: base,
           overridden: false,
           unpriced: false,
           math: `${p.months} month${p.months === 1 ? '' : 's'} × ${formatMoney(retro.perMonthRate)}/mo${retro.discountPercent != null ? ` − ${retro.discountPercent}%` : ''}`,
           periods: null,
+          components: retroComponentViews(retro.components ?? [], p.months, discountFactor, amount),
         })
       }
     }

@@ -120,7 +120,7 @@ describe.skipIf(!reachable)("recurring-rules engine", () => {
           managerId,
           TEST_TODAY,
         ),
-      ).rejects.toThrow(/not both/);
+      ).rejects.toThrow(/one day-of-month/);
       await expect(
         createClientRule(
           blueSpruceId,
@@ -330,6 +330,41 @@ describe.skipIf(!reachable)("recurring-rules engine", () => {
     it("throws a typed 404 for an unknown rule", async () => {
       await expect(updateClientRule(999_999, { title: "x", scheduleType: "daily" }, 1, TEST_TODAY))
         .rejects.toThrow(RecurringRuleError);
+    });
+  });
+
+  describe("period-end offsets", () => {
+    it("generates a 45-day rule with its source period and preserves it on edit and resume", async () => {
+      const created = await createClientRule(
+        blueSpruceId,
+        { title: "Forty-five day close", scheduleType: "monthly", daysAfterPeriodEnd: 45 },
+        managerId,
+        TEST_TODAY,
+      );
+      expect(created.nextRun).toBe("2026-09-14");
+      const [rule] = await db.select().from(recurringTasks).where(eq(recurringTasks.id, created.ruleId));
+      expect(rule.daysAfterPeriodEnd).toBe(45);
+      expect(rule.dayOfMonth).toBeNull();
+      await runRecurringOnce({ year: 2026, month: 9, day: 14 });
+      const generated = await db.select().from(tasks).where(eq(tasks.recurringTaskId, created.ruleId));
+      expect(generated).toHaveLength(1);
+      expect(generated[0]).toMatchObject({ dueDate: "2026-09-14", attributedYear: 2026, attributedMonth: 7 });
+      const listed = (await listClientRules(blueSpruceId)).find((candidate) => candidate.id === created.ruleId);
+      expect(listed?.daysAfterPeriodEnd).toBe(45);
+      await setRuleActive(created.ruleId, false, managerId, TEST_TODAY);
+      await db.update(recurringTasks).set({ nextRun: null }).where(eq(recurringTasks.id, created.ruleId));
+      await setRuleActive(created.ruleId, true, managerId, TEST_TODAY);
+      const [rescheduled] = await db.select().from(recurringTasks).where(eq(recurringTasks.id, created.ruleId));
+      expect(rescheduled.nextRun).toBe("2026-09-14");
+      expect(rescheduled.daysAfterPeriodEnd).toBe(45);
+      await updateClientRule(
+        created.ruleId,
+        { title: "Forty-five day close", scheduleType: "monthly", daysAfterPeriodEnd: 45 },
+        managerId,
+        TEST_TODAY,
+      );
+      const [updated] = await db.select().from(recurringTasks).where(eq(recurringTasks.id, created.ruleId));
+      expect(updated.daysAfterPeriodEnd).toBe(45);
     });
   });
 });

@@ -118,6 +118,7 @@ describe('scheduleSummary', () => {
       scheduleSummary({ ...base, scheduleType: 'quarterly', dayOfMonth: 15, anchorMonth: 3 }),
     ).toBe('15th · Quarterly from Mar')
     expect(scheduleSummary({ ...base, scheduleType: 'annual', anchorMonth: 1 })).toBe('Annual from Jan')
+    expect(scheduleSummary({ ...base, daysAfterPeriodEnd: 45 })).toBe('45 days after period end · Monthly')
   })
 })
 
@@ -219,6 +220,17 @@ describe('RecurringRuleDialog schedule fields per type', () => {
     expect(screen.queryByLabelText('Day of month')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Week')).toBeInTheDocument()
     expect(screen.getByLabelText('Weekday')).toBeInTheDocument()
+  })
+
+  it('preserves an existing period-end offset through the edit dialog', async () => {
+    const user = userEvent.setup()
+    const rule = makeRule({ title: 'Forty-five day close', dayOfMonth: null, daysAfterPeriodEnd: 45 })
+    renderPanel({ rules: [rule] })
+    await user.click(screen.getByTestId('rule-edit'))
+    expect(screen.getByLabelText('Days after period end')).toHaveValue(45)
+    await user.click(screen.getByTestId('rule-save'))
+    await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+    expect(mockUpdate).toHaveBeenCalledWith(rule.id, expect.objectContaining({ daysAfterPeriodEnd: 45 }))
   })
 
   it('weekly with no day picked blocks submit with a human error', async () => {

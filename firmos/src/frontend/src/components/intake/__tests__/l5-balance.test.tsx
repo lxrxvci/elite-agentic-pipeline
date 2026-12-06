@@ -193,7 +193,7 @@ describe('L5/J3: equity_breakdown_by_owner_when_multiple (10_06 01:10:10)', () =
     ])
   })
 
-  it('breakdown seeds the picks, multiplied per owner when asked', () => {
+  it('breakdown seeds current picks per owner and ignores stale net-investment values', () => {
     expect(
       equitySeedPlan({
         equitySetup: 'breakdown',
@@ -203,9 +203,7 @@ describe('L5/J3: equity_breakdown_by_owner_when_multiple (10_06 01:10:10)', () =
       }),
     ).toEqual([
       { type: 'owner_contributions', name: 'Owner Contributions - Wren Okafor' },
-      { type: 'other_equity', name: 'Net Investment Gain/Loss - Wren Okafor' },
       { type: 'owner_contributions', name: 'Owner Contributions - Daniel Reyes' },
-      { type: 'other_equity', name: 'Net Investment Gain/Loss - Daniel Reyes' },
     ])
     // No per-owner: one row per pick, canonical labels.
     expect(equitySeedPlan({ equitySetup: 'breakdown', equityBreakdown: ['distributions'] })).toEqual([

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { Quote } from '@firmos/domain'
+import { calculateQuote, type Quote } from '@firmos/domain'
 
 import { ReviewScreen } from '../review-screen'
 import { deriveRoutineTasks, type WizardAnswers } from '../registry'
@@ -517,8 +517,23 @@ describe('annual_line_assigned_to_january (L4/G9, M3 billing grid)', () => {
     fireEvent.change(screen.getByTestId('bill-month-1099_collection'), { target: { value: '1' } })
     expect(onLineBilling).toHaveBeenCalledWith('1099_collection', { billMonth: 1 })
   })
-})
 
+  it('edits the canonical estimated 1099 filing count from the annual section', () => {
+    const onCustomWork = vi.fn()
+    renderReview({
+      answers: { ...FIVE_ACCOUNTS, estimated1099Count: 5 },
+      quote: ESTIMATE_QUOTE,
+      onPriceChange: () => {},
+      onCustomWork,
+    })
+    expandSection('quote')
+    expect(screen.getByTestId('estimated-filings')).toHaveTextContent('Estimated 1099 filings: 5')
+    fireEvent.click(screen.getByTestId('edit-estimated-filings'))
+    fireEvent.change(screen.getByTestId('estimated-filings-input'), { target: { value: '25' } })
+    fireEvent.click(screen.getByTestId('save-estimated-filings'))
+    expect(onCustomWork).toHaveBeenCalledWith({ estimated1099Count: 25 })
+  })
+})
 describe('estimate_buckets_match_schedule (V6)', () => {
   const schedule: NonNullable<WizardAnswers['routineSchedule']> = {
     categorize_transactions: { bucket: 'weekly', order: 0, weekdays: [5], everyNWeeks: 1 },
@@ -536,6 +551,8 @@ describe('estimate_buckets_match_schedule (V6)', () => {
     // Schedule-driven buckets: bills daily, feed + recon weekly, reporting quarterly.
     expect(screen.getByTestId('estimate-bucket-daily')).toHaveTextContent('Record Bills')
     const weekly = screen.getByTestId('estimate-bucket-weekly')
+    expect(weekly).toHaveClass('bg-status-on-track-bg/30')
+    expect(screen.getByTestId('estimate-recurring').children).toHaveLength(4)
     expect(weekly).toHaveTextContent('Bank Feed Management')
     expect(weekly).toHaveTextContent('Account Reconciliations')
     expect(screen.getByTestId('estimate-bucket-total-weekly')).toHaveTextContent('$225/mo')
@@ -599,6 +616,35 @@ describe('one_time_fees_separate_from_recurring (V7)', () => {
     expect(screen.getByTestId('quote-total')).toHaveTextContent('$315')
   })
 
+  it('itemizes discounted retro services and reconciles every period split to the cent', () => {
+    const quote = calculateQuote({
+      services: [
+        { key: 'bank_feed_management' },
+        { key: 'account_reconciliations', quantity: 5 },
+        { key: 'payroll_quarterly_filings' },
+        { key: '1099_collection' },
+        { key: 'retroactive_bookkeeping' },
+      ],
+      retroactive: { startDate: '2025-01-01', currentMonth: { year: 2026, month: 1 } },
+      retroDiscountPercent: 20,
+    })
+    renderReview({ answers: { ...FIVE_ACCOUNTS, estimated1099Count: 5 }, quote })
+    expandSection('quote')
+    expect(screen.getByTestId('retro-total')).toHaveTextContent('$2,304')
+    const components = screen.getByTestId('retro-components-retroactive_bookkeeping_2025')
+    expect(components).toHaveTextContent('Bank Feed Management')
+    expect(components).toHaveTextContent('Account Reconciliations')
+    expect(components).toHaveTextContent('5 × $25/mo')
+    expect(components).not.toHaveTextContent('1099 Collection')
+    const yearlyRows = [...components.querySelectorAll('[data-amount]')]
+    expect(yearlyRows.reduce((sum, row) => sum + Number(row.getAttribute('data-amount')), 0)).toBe(2304)
+
+    fireEvent.click(screen.getByTestId('retro-split-quarter'))
+    const quarterlyRows = [...screen.getByTestId('estimate-retro').querySelectorAll('[data-amount]')]
+    expect(quarterlyRows).toHaveLength(12)
+    expect(quarterlyRows.reduce((sum, row) => sum + Number(row.getAttribute('data-amount')), 0)).toBe(2304)
+  })
+
   it('an unpriced one-time service stays flagged, not guessed', () => {
     const quote: Quote = {
       ...DISCOUNT_QUOTE,
@@ -611,6 +657,24 @@ describe('one_time_fees_separate_from_recurring (V7)', () => {
     expandSection('quote')
     const row = screen.getByTestId('one-time-retroactive_bookkeeping')
     expect(row).toHaveTextContent('quoted at review')
+  })
+})
+
+describe('internal notes retain their complete multiline content', () => {
+  it('renders every line left aligned in Recurring and notes', () => {
+    renderReview({
+      answers: {
+        legalName: 'Notes Co',
+        engagementType: 'bookkeeping',
+        internalNotes: 'First line of context\nSecond line of context\n• Third line action item',
+      },
+      quote: null,
+    })
+    const recurring = screen.getByTestId('review-section-recurring')
+    expect(recurring).toHaveTextContent('First line of context')
+    expect(recurring).toHaveTextContent('Second line of context')
+    expect(recurring).toHaveTextContent('Third line action item')
+    expect(recurring.querySelector('dd')).toHaveClass('sm:text-left')
   })
 })
 
@@ -1026,10 +1090,12 @@ describe('I3 review: accounts grouped by type with institution + proof badges', 
     expect(screen.queryByText('Balance sheet')).toBeNull()
   })
 
-  it('online access lists each account tagged for access', () => {
+  it('online access lists each tagged account in the balance-sheet summary', () => {
     renderAccounts(accountsAnswers)
-    expandSection('access')
-    expect(screen.getByText('• Chase Checking · 4411')).toBeInTheDocument()
+    expandSection('balance')
+    const summary = screen.getByTestId('online-access-summary')
+    expect(summary).toHaveTextContent('Chase Checking · 4411')
+    expect(screen.queryByTestId('review-section-access')).toBeNull()
     expect(screen.queryByText('1 of 3 with online access')).toBeNull()
   })
 })

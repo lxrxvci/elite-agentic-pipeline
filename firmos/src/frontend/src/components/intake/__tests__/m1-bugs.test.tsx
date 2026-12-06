@@ -175,9 +175,10 @@ describe('M1/B3: online_access_lists_all_statement_accounts', () => {
     expect(statementAccountRefs(SIX)).toHaveLength(6)
   })
 
-  it('the checklist question offers all six', () => {
-    const q = findQuestion('access', 'online-access')!
-    expect(q.dynamicOptions?.(SIX)).toHaveLength(6)
+  it('exposes all six to the review summary without a standalone checklist', async () => {
+    const { statementAccountRefs } = await import('../registry')
+    expect(statementAccountRefs(SIX)).toHaveLength(6)
+    expect(findQuestion('access', 'online-access')).toBeUndefined()
   })
 })
 
@@ -240,88 +241,52 @@ describe('M1/B3: online_access_checks_never_clobber', () => {
  * mini-forms, advance to online access, and the checklist must offer all
  * six ("should show six total instead of two").
  */
-describe('M1/B3 (flow repro): six_entered_accounts_all_reach_online_access', () => {
-  it('2 checking + 2 cards + 2 loans entered via the mini-forms all list', async () => {
-    const { render, fireEvent, screen, act, waitFor } = await import('@testing-library/react')
-    const { IntakeWizard } = await import('../wizard')
-    const { flattenScreens } = await import('../registry')
-
-    const start: WizardAnswers = { engagementType: 'bookkeeping', equitySetup: 'grouped' } as WizardAnswers
-    const idx = flattenScreens(start).findIndex(
-      (s) => s.kind === 'question' && s.questionId === 'checking-accounts',
-    )
+describe('M1/B3: six_entered_accounts_all_reach_online_access_summary', () => {
+  it('lists two checking accounts, two cards, and two loans in Balance Sheet review', async () => {
+    const { render, screen } = await import('@testing-library/react')
+    const { ReviewScreen } = await import('../review-screen')
+    const answers = {
+      engagementType: 'bookkeeping',
+      checkingAccounts: [
+        { name: 'Chase Checking · 4411', accountType: 'checking', proofCategory: 'statement', institution: 'Chase', last4: '4411', grantLoginAccess: true },
+        { name: 'Chase Checking · 2200', accountType: 'checking', proofCategory: 'statement', institution: 'Chase', last4: '2200', grantLoginAccess: true },
+      ],
+      creditCardAccounts: [
+        { name: 'Amex Credit card · 7007', accountType: 'credit_card', proofCategory: 'statement', institution: 'Amex', last4: '7007', grantLoginAccess: true },
+        { name: 'Capital One Credit card · 3310', accountType: 'credit_card', proofCategory: 'statement', institution: 'Capital One', last4: '3310', grantLoginAccess: true },
+      ],
+      loanAccounts: [
+        { name: 'Delivery van loan', accountType: 'loan', proofCategory: 'statement', lender: 'Ford Credit', grantLoginAccess: true },
+        { name: 'SBA loan', accountType: 'loan', proofCategory: 'statement', lender: 'Becker Financial', grantLoginAccess: true },
+      ],
+    } as unknown as WizardAnswers
     render(
-      <IntakeWizard
+      <ReviewScreen
         intakeId={7}
-        status="in_progress"
-        initialAnswers={start}
-        initialScreenIndex={idx}
+        answers={answers}
+        quote={null}
+        status="draft"
         canConvert={false}
         managers={[]}
         bookkeepers={[]}
         clientId={null}
+        onEdit={() => {}}
       />,
     )
-
-    const { within } = await import('@testing-library/react')
-    const qs = () => within(screen.getByTestId('question-screen'))
-    const addAccount = async (bankIdx: number, last4: string) => {
-      fireEvent.click(qs().getByTestId('add-account'))
-      fireEvent.click(qs().getByTestId(`bank-select-${bankIdx}`))
-      fireEvent.click(screen.getByTestId('bank-option-1'))
-      fireEvent.change(qs().getByTestId(`last4-${bankIdx}`), { target: { value: last4 } })
-      fireEvent.click(qs().getByTestId(`grant-access-${bankIdx}`))
+    const summary = screen.getByTestId('online-access-summary')
+    for (const name of [
+      'Chase Checking · 4411',
+      'Chase Checking · 2200',
+      'Amex Credit card · 7007',
+      'Capital One Credit card · 3310',
+      'Delivery van loan',
+      'SBA loan',
+    ]) {
+      expect(summary).toHaveTextContent(name)
     }
-    const advance = async () => {
-      fireEvent.click(qs().getByTestId('continue'))
-      await act(async () => { await Promise.resolve() })
-    }
-
-    // Checking x2.
-    await addAccount(0, '4411')
-    await addAccount(1, '2200')
-    await advance()
-    // Savings: skip. Credit cards x2.
-    await advance()
-    await addAccount(0, '7007')
-    await addAccount(1, '3310')
-    await advance()
-    // Vehicles, other assets: skip.
-    await advance()
-    await advance()
-    // Loans x2 (free-text name + lender write-in).
-    fireEvent.click(qs().getByTestId('add-account'))
-    fireEvent.change(qs().getByLabelText('Loan name 1'), { target: { value: 'Delivery van loan' } })
-    fireEvent.click(qs().getByTestId('add-account'))
-    fireEvent.change(qs().getByLabelText('Loan name 2'), { target: { value: 'SBA loan' } })
-    fireEvent.click(qs().getByTestId('grant-access-0'))
-    fireEvent.click(qs().getByTestId('grant-access-1'))
-    await advance()
-    // Online access is now a review-only section, not a wizard checkpoint.
-    const currentScreen = () => screen.queryByTestId('question-screen')?.getAttribute('data-question') ?? 'unknown'
-    const inReview = () => screen.queryByTestId('review-screen') != null
-    let guard = 0
-    while (!inReview() && guard < 50) {
-      const next = qs().queryByTestId('continue') as HTMLButtonElement | null
-      if (next == null || next.disabled) {
-        const noPick = qs().queryByTestId('option-no')
-        if (noPick) fireEvent.click(noPick)
-        else {
-          const combobox = qs().queryAllByRole('combobox')[0]
-          if (combobox) fireEvent.click(combobox)
-          const firstOption = screen.queryAllByRole('option')[0]
-          if (firstOption) fireEvent.click(firstOption)
-        }
-      }
-      await advance()
-      guard += 1
-    }
-    expect(inReview(), `Stopped at ${currentScreen()} after ${guard} iterations`).toBe(true)
-    await waitFor(() => expect(screen.getByTestId('review-section-access')).toBeInTheDocument(), { timeout: 3000 })
-    for (const name of ['Chase Checking · 4411', 'Chase Checking · 2200', 'Chase Credit card · 7007', 'Chase Credit card · 3310', 'Delivery van loan', 'SBA loan']) {
-      expect(screen.getByTestId('review-section-access')).toHaveTextContent(name)
-    }
-  }, 20_000)
+    expect(summary.querySelectorAll('li')).toHaveLength(6)
+    expect(screen.queryByTestId('review-section-access')).toBeNull()
+  })
 })
 
 /**
@@ -360,8 +325,7 @@ describe('M1/B3: bank_only_account_derives_a_name_and_lists', () => {
       ],
     } as unknown as WizardAnswers
     expect(statementAccountRefs(prodState)).toHaveLength(6)
-    const q = findQuestion('access', 'online-access')!
-    expect(q.dynamicOptions?.(prodState)).toHaveLength(6)
+    expect(statementAccountRefs(prodState).filter((ref) => ref.item.grantLoginAccess === true)).toHaveLength(6)
   })
 })
 

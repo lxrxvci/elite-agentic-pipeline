@@ -26,6 +26,7 @@ import { weekdayLabel } from '@/shared/lib/date-display'
 import { WorkStatusBadge } from '@/shared/ui/work'
 
 import { accountTypeLabel, fullDateLabel, qboTierLabel } from './format'
+import { ClientContactsPanel } from './client-contacts-panel'
 
 export interface StaffOption {
   id: number
@@ -44,13 +45,6 @@ export function staffOptionLabel(o: StaffOption): string {
  * ownership, and the accounts table. Metadata is muted; the only color is
  * the account active/closed state.
  */
-
-const RELATIONSHIP_LABELS: Record<string, string> = {
-  owner: 'Owner',
-  primary_contact: 'Primary contact',
-  cpa: 'CPA',
-  related: 'Related',
-}
 
 function Field({ label, value }: { label: string; value: string | null }) {
   return (
@@ -283,60 +277,7 @@ export function OverviewPanel({
         </dl>
       </section>
 
-      {/* Contacts */}
-      <section
-        aria-label="Contacts"
-        className="rounded-xl border border-border bg-card p-4"
-      >
-        <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-          Contacts
-          <span className="tnum ml-2 font-semibold">{detail.contacts.length}</span>
-        </h3>
-        {detail.contacts.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            No linked contacts yet. Contacts link here from the intake conversion.
-          </p>
-        ) : (
-          <ul className="divide-y divide-border">
-            {detail.contacts.map((c) => (
-              <li key={c.linkId} className="flex h-11 items-center gap-3" data-testid="contact-row">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-foreground">
-                    {c.name}
-                    {c.isPrimary && (
-                      <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        Primary
-                      </span>
-                    )}
-                    {c.isCpa && (
-                      <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        CPA
-                      </span>
-                    )}
-                    {c.relationshipType === 'owner' && c.receivesReports && (
-                      <span
-                        className="ml-2 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
-                        title="Monthly reports are delivered to this owner"
-                      >
-                        Reports
-                      </span>
-                    )}
-                  </p>
-                  {c.email && <p className="truncate text-xs text-muted-foreground">{c.email}</p>}
-                </div>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {RELATIONSHIP_LABELS[c.relationshipType] ?? c.relationshipType}
-                </span>
-                {c.ownershipPercent != null && (
-                  <span className="tnum w-12 shrink-0 text-right text-xs font-medium text-foreground">
-                    {Number(c.ownershipPercent)}%
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <ClientContactsPanel clientId={detail.id} contacts={detail.contacts} />
 
       {/* Accounts */}
       <section

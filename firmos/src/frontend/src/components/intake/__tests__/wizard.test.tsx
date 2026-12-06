@@ -189,6 +189,7 @@ function renderWizard(answers: WizardAnswers, initialScreenIndex?: number) {
 
 const completeAnswers: WizardAnswers = {
   legalName: 'Test Co',
+  industry: 'Real Estate',
   contacts: [{ firstName: 'Wren', lastName: 'Okafor', isPrimary: true, relationshipType: 'primary_contact' }],
   taxStructure: 'LLC',
   llcSubclass: 'llc_sml',
@@ -368,6 +369,43 @@ describe('final estimate on review', () => {
     const sent = getQuote.mock.calls[0]?.[0] as { serviceKeys: string[] }
     expect(sent.serviceKeys).toContain('bank_feed_management')
     expect(sent.serviceKeys).toContain('monthly_reporting_10') // derived from close tier
+  })
+
+  it('requests a new server quote when a reconciliation account is excluded', async () => {
+    const reconQuote: Quote = {
+      ...QUOTE,
+      lines: [{
+        service_key: 'account_reconciliations',
+        product_name: 'Account Reconciliations',
+        unit_price: 25,
+        quantity: 1,
+        amount: 25,
+        bucket: 'monthly',
+        unpriced: false,
+      }],
+      totals: { ...QUOTE.totals, totalMonthly: 25, effectiveMonthly: 25 },
+    }
+    getQuote.mockImplementation(async () => ({ ok: true as const, data: reconQuote }))
+    const answers: WizardAnswers = {
+      ...completeAnswers,
+      serviceKeys: ['account_reconciliations'],
+      checkingAccounts: [{
+        name: 'Chase Checking · 4411',
+        accountType: 'checking',
+        proofCategory: 'statement',
+        institution: 'Chase',
+        last4: '4411',
+      }],
+    }
+    renderWizard(answers, flattenScreens(answers).length - 1)
+    const toggle = await screen.findByTestId('breakdown-toggle-account_reconciliations', undefined, { timeout: 3000 })
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('factor-toggle-Chase Checking · 4411'))
+    await waitFor(() => {
+      expect(getQuote.mock.calls.some((call) =>
+        ((call[0] as WizardAnswers).reconExcludedAccounts ?? []).includes('Chase Checking · 4411'),
+      )).toBe(true)
+    }, { timeout: 3000 })
   })
 })
 
@@ -983,32 +1021,33 @@ describe('K1 rail hover menu (A4/A2 - 09_30 00:29:54, 00:01:02)', () => {
   })
 })
 
-describe('grouped property intake', () => {
-  it('resumes the parent card when its required property count is unfinished', () => {
-    const view = renderWizard({ ...completeAnswers, isRealEstateClient: true })
+describe('per-property intake', () => {
+  it('resumes the parent card when Yes has no complete property', () => {
+    const view = renderWizard({ ...completeAnswers, isRealEstateClient: true, realEstateProperties: [] })
     expect(screen.getByTestId('question-screen')).toHaveAttribute('data-question', 're-yes')
-    expect(screen.getByTestId('property-intake-card')).toBeInTheDocument()
-    expect(screen.getByTestId('inline-followup-re-count')).toBeInTheDocument()
+    expect(screen.getByTestId('property-setup')).toBeInTheDocument()
+    expect(screen.getByTestId('add-property')).toBeInTheDocument()
+    expect(screen.queryByTestId('inline-followup-re-count')).toBeNull()
     view.unmount()
   })
 
-  it('keeps property summaries in review and edits a child through the grouped parent', () => {
+  it('keeps property summaries in review and edits them through the parent card', () => {
     const answers: WizardAnswers = {
       ...completeAnswers,
       isRealEstateClient: true,
-      propertyCount: 2,
-      propertyTypes: ['land'],
-      depreciationTracking: ['land'],
+      realEstateProperties: [{
+        name: 'Lake House',
+        propertyType: 'single_family',
+        assetBreakdown: ['building_value', 'depreciation'],
+      }],
     }
     const view = renderWizard(answers, flattenScreens(answers).length - 1)
     expect(screen.getByTestId('review-screen')).toBeInTheDocument()
-    expect(screen.getByTestId('edit-row-re-count')).toBeInTheDocument()
-    expect(screen.getByTestId('edit-row-re-types')).toBeInTheDocument()
-    expect(screen.getByTestId('edit-row-re-depreciation')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('edit-row-re-types'))
+    expect(screen.getByTestId('review-screen')).toHaveTextContent('Lake House')
+    fireEvent.click(screen.getByTestId('edit-row-re-yes'))
     expect(screen.getByTestId('edit-overlay')).toHaveAttribute('data-question', 're-yes')
-    expect(screen.getByTestId('property-intake-card')).toBeInTheDocument()
-    expect(screen.getByLabelText('Number of properties')).toHaveValue(2)
+    expect(screen.getByTestId('property-setup')).toBeInTheDocument()
+    expect(screen.getByTestId('property-name-0')).toHaveValue('Lake House')
     view.unmount()
   })
 })

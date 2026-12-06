@@ -341,7 +341,11 @@ export function SearchSelect<T>(props: SearchSelectProps<T>) {
               if (event.key === 'Home' || event.key === 'End') {
                 if (!open || activeCount === 0) return
                 event.preventDefault()
-                setActiveIndex(event.key === 'Home' ? 0 : activeCount - 1)
+                setActiveIndex(
+                  event.key === 'Home'
+                    ? showAdd ? filteredOptions.length : 0
+                    : filteredOptions.length > 0 ? filteredOptions.length - 1 : 0,
+                )
                 return
               }
               if (event.key === 'Enter') {
@@ -478,6 +482,25 @@ export function SearchSelect<T>(props: SearchSelectProps<T>) {
               data-testid={listboxTestid ?? `${testidPrefix}-listbox`}
               data-visible-rows={visibleRows}
             >
+              {showAdd && (
+                <div
+                  role="option"
+                  id={`${listId}-add`}
+                  aria-selected={false}
+                  data-active={activeIndex === filteredOptions.length || undefined}
+                  data-testid={addToggleTestid ?? `${testidPrefix}-add-toggle`}
+                  className={cn(
+                    'sticky top-0 z-10 mb-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-sm bg-popover px-3 py-2 text-left text-sm font-medium text-firm-brand-strong',
+                    activeIndex === filteredOptions.length && 'bg-accent',
+                  )}
+                  onPointerEnter={() => setActiveIndex(filteredOptions.length)}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={startAdd}
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden />
+                  {addLabel(query.trim())}
+                </div>
+              )}
               {filteredOptions.map((option, index) => {
                 const checked = props.multiple
                   ? props.values.includes(option.id)
@@ -557,25 +580,6 @@ export function SearchSelect<T>(props: SearchSelectProps<T>) {
                 <p className="px-3 py-2 text-sm text-muted-foreground" role="status">
                   Searching…
                 </p>
-              )}
-              {showAdd && (
-                <div
-                  role="option"
-                  id={`${listId}-add`}
-                  aria-selected={false}
-                  data-active={activeIndex === filteredOptions.length || undefined}
-                  data-testid={addToggleTestid ?? `${testidPrefix}-add-toggle`}
-                  className={cn(
-                    'sticky bottom-0 z-10 mt-1 flex min-h-11 cursor-pointer items-center gap-2 rounded-sm bg-popover px-3 py-2 text-left text-sm font-medium text-firm-brand-strong',
-                    activeIndex === filteredOptions.length && 'bg-accent',
-                  )}
-                  onPointerEnter={() => setActiveIndex(filteredOptions.length)}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={startAdd}
-                >
-                  <Plus className="h-4 w-4 shrink-0" aria-hidden />
-                  {addLabel(query.trim())}
-                </div>
               )}
             </div>
             {adding && (

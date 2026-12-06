@@ -349,9 +349,10 @@ export function IntakeWizard({
   // main contact, owners, and CPA entered on THIS form are pickable before
   // the database ("pull from a previous spot on the form").
   const contactSearch = useCallback(
-    async (query: string, associationContactId?: number | null): Promise<ContactLookupResults | null> => {
-      const local = associationContactId === undefined ? formContactHits(answersRef.current, query) : []
-      const res = await searchContactsAction(query, associationContactId)
+    async (query: string, associationContactId?: number | null, role?: 'cpa'): Promise<ContactLookupResults | null> => {
+      const local = (associationContactId === undefined ? formContactHits(answersRef.current, query) : [])
+        .filter((hit) => role !== 'cpa' || hit.name.includes("(CPA on this form)"))
+      const res = await searchContactsAction(query, associationContactId, role)
       if (!res.ok) return null
       const localFold = (n: string) =>
         n.replace(/ \((this form's main contact|owner on this form|CPA on this form)\)$/, '').trim().toLowerCase()
@@ -436,6 +437,16 @@ export function IntakeWizard({
         f: answers.bookkeepingFrequency ?? null,
         p: answers.payrollFrequency ?? null,
         a: allAccounts(answers),
+        rx: answers.reconExcludedAccounts ?? [],
+        property: [
+          answers.realEstateProperties ?? null,
+          answers.propertyCount ?? null,
+          answers.propertyTypes ?? [],
+          answers.depreciationTracking ?? [],
+          answers.industry ?? null,
+          answers.qboClassNames ?? [],
+          answers.qboLocationNames ?? [],
+        ],
         m: answers.merchantAccounts ?? [],
         q: answers.serviceQuantities ?? null,
         d: answers.serviceDiscounts ?? null,

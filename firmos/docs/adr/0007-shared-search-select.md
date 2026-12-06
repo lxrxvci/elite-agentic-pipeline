@@ -20,6 +20,7 @@ The app already has Radix Popover, Radix Select, `cmdk`, a native-select shell, 
 8. Native and Radix-style adapters default to authored source order; true staff/client/catalog consumers opt into alphabetical ordering. Fixed intake options use source order unless explicitly marked alphabetical. First/last pins keep placeholders and All/None choices ahead of catalogs and custom Other choices last. Clock clients, contact matches, workstation work, and conversations preserve intentional ranking. Exact payroll 1–31, close-tier, cadence, month, weekday, adapter, sentinel, filtering, and keyboard-order regressions guard this policy.
 
 9. On 2026-11-18, multi-select selections moved to a vertical list beneath the input, with one removal control per selected item. The closed input no longer concatenates selected names. SOP-linked intake fields use the same searchable three-way choice: Use existing SOP, Create new SOP, or I’m not sure. Business association pickers retain source order and query only clients linked to the selected canonical contact; new contacts have no association options.
+10. On 2026-12-03, creation-enabled selectors pinned Add New above the scrollable results. Additional-contact, CPA, and referral forms became search-first; manual fields open only after that action. CPA/client referrals use role-filtered canonical lookup, and same-name creation requires an explicit link-or-create-distinct choice.
 
 ## Consequences
 

@@ -57,11 +57,12 @@ export const ROUTINE_WEEKDAYS: readonly { value: number; short: string; long: st
  *  - daily: `weekdays` = the selected days (0 = Sunday .. 6 = Saturday).
  *  - weekly: `weekdays` holds the single weekday; `everyNWeeks` is the
  *    interval (1 = every week).
- *  - monthly: `dayOfMonth` (1-31, or 0 for end of month), defaulted to the close tier.
- *  - quarterly: `daysAfterPeriodEnd` (1-31) - the due lands that many days
+ *  - monthly: `dayOfMonth` (1-31, or 0 for end of month), or
+ *    `daysAfterPeriodEnd` (1-365) for close deadlines that cross months.
+ *  - quarterly: `daysAfterPeriodEnd` (1-365) - the due lands that many days
  *    after the calendar-quarter end (R4).
  *  - annual: `fiscalYearEnd` "MM-DD" (absent/null = calendar year-end,
- *    Dec 31) plus `daysAfterPeriodEnd` (1-120).
+ *    Dec 31) plus `daysAfterPeriodEnd` (1-365).
  * `keepSourceSchedule` marks cards whose source cadence the bucket model
  * cannot express (semi-annual engagements, nth-weekday custom rules):
  * conversion copies the source rule's own schedule fields verbatim and the
@@ -78,6 +79,8 @@ export interface RoutineScheduleEntry {
   daysAfterPeriodEnd?: number
   fiscalYearEnd?: string | null
   keepSourceSchedule?: boolean
+  /** Recompute this period-based schedule when the selected close deadline changes. */
+  followClose?: boolean
 }
 
 /** form_data.routineSchedule: task key -> placement. */
@@ -113,6 +116,7 @@ export interface RoutineTaskDef {
     scheduleType: ScheduleType
     daysOfWeek?: string | null
     dayOfMonth?: number | null
+    daysAfterPeriodEnd?: number | null
     weekday?: number | null
     weekOfMonth?: number | null
     anchorMonth?: number | null
@@ -201,7 +205,7 @@ export function sanitizeRoutineEntry(
   const dayOfMonth = intIn(r.dayOfMonth, 0, 31)
   if (dayOfMonth != null) out.dayOfMonth = dayOfMonth
   else if (fieldFallback?.dayOfMonth !== undefined) out.dayOfMonth = fieldFallback.dayOfMonth
-  const daysAfter = intIn(r.daysAfterPeriodEnd, 1, 120)
+  const daysAfter = intIn(r.daysAfterPeriodEnd, 1, 365)
   if (daysAfter != null) out.daysAfterPeriodEnd = daysAfter
   else if (fieldFallback?.daysAfterPeriodEnd !== undefined) out.daysAfterPeriodEnd = fieldFallback.daysAfterPeriodEnd
   if (r.fiscalYearEnd !== undefined) {
@@ -218,6 +222,23 @@ export function sanitizeRoutineEntry(
       ? fieldFallback?.keepSourceSchedule === true
       : r.keepSourceSchedule === true
   if (keep) out.keepSourceSchedule = true
+  if (bucket === 'monthly' || bucket === 'quarterly' || bucket === 'annual') {
+    if (r.followClose === false) {
+      out.followClose = false
+    } else if (r.followClose === true || (fieldFallback?.keepSourceSchedule === true && fieldFallback.followClose === true)) {
+      out.followClose = true
+    } else if (fieldFallback?.followClose === true) {
+      const rawDay = bucket === 'monthly' ? (r.dayOfMonth ?? r.daysAfterPeriodEnd) : r.daysAfterPeriodEnd
+      const fallbackDay = bucket === 'monthly'
+        ? (fieldFallback.dayOfMonth ?? fieldFallback.daysAfterPeriodEnd)
+        : fieldFallback.daysAfterPeriodEnd
+      out.followClose = rawDay == null || rawDay === fallbackDay
+    }
+    if (out.followClose === true && fieldFallback) {
+      if (fieldFallback.dayOfMonth !== undefined) out.dayOfMonth = fieldFallback.dayOfMonth
+      if (fieldFallback.daysAfterPeriodEnd !== undefined) out.daysAfterPeriodEnd = fieldFallback.daysAfterPeriodEnd
+    }
+  }
   return out
 }
 
@@ -235,11 +256,11 @@ export function defaultFieldsForBucket(
     case 'weekly':
       return { weekdays: [5], everyNWeeks: 1 }
     case 'monthly':
-      return { dayOfMonth: tierDay }
+      return { dayOfMonth: tierDay, followClose: true }
     case 'quarterly':
-      return { daysAfterPeriodEnd: tierDay }
+      return { daysAfterPeriodEnd: tierDay, followClose: true }
     case 'annual':
-      return { daysAfterPeriodEnd: tierDay, fiscalYearEnd: null }
+      return { daysAfterPeriodEnd: tierDay, fiscalYearEnd: null, followClose: true }
   }
 }
 
@@ -248,6 +269,7 @@ export interface RoutineRuleSchedule {
   scheduleType: ScheduleType
   daysOfWeek: string | null
   dayOfMonth: number | null
+  daysAfterPeriodEnd?: number | null
   anchorMonth: number | null
   weekInterval: number | null
 }
@@ -290,17 +312,27 @@ export function routineEntryToRuleSchedule(
       }
     }
     case 'monthly': {
+      const offset = intIn(entry.daysAfterPeriodEnd, 1, 365)
       const day = entry.dayOfMonth === 0 ? 31 : intIn(entry.dayOfMonth, 1, 31) ?? ctx.tierDay
+      if (offset != null || day > 31) {
+        return { scheduleType: 'monthly', daysOfWeek: null, dayOfMonth: null, daysAfterPeriodEnd: offset ?? day, anchorMonth: null, weekInterval: null }
+      }
       return { scheduleType: 'monthly', daysOfWeek: null, dayOfMonth: day, anchorMonth: null, weekInterval: null }
     }
     case 'quarterly': {
-      const days = intIn(entry.daysAfterPeriodEnd, 1, 31) ?? ctx.tierDay
+      const days = intIn(entry.daysAfterPeriodEnd, 1, 365) ?? ctx.tierDay
+      if (days > 31) {
+        return { scheduleType: 'quarterly', daysOfWeek: null, dayOfMonth: null, daysAfterPeriodEnd: days, anchorMonth: 12, weekInterval: null }
+      }
       // Days after the calendar-quarter end land in Jan/Apr/Jul/Oct.
       return { scheduleType: 'quarterly', daysOfWeek: null, dayOfMonth: days, anchorMonth: 1, weekInterval: null }
     }
     case 'annual': {
-      const after = intIn(entry.daysAfterPeriodEnd, 1, 120) ?? ctx.tierDay
+      const after = intIn(entry.daysAfterPeriodEnd, 1, 365) ?? ctx.tierDay
       const fiscal = parseFiscalYearEnd(entry.fiscalYearEnd)
+      if (fiscal == null && after > 31) {
+        return { scheduleType: 'annual', daysOfWeek: null, dayOfMonth: null, daysAfterPeriodEnd: after, anchorMonth: 12, weekInterval: null }
+      }
       const base = fiscal
         ? { year: 2000, month: fiscal.month, day: fiscal.day }
         : { year: 2000, month: 12, day: 31 }
@@ -334,16 +366,18 @@ export function routineEntrySummary(entry: RoutineScheduleEntry): string {
       return interval > 1 ? `Every ${interval} weeks on ${long}` : `${long}s`
     }
     case 'monthly': {
+      const offset = intIn(entry.daysAfterPeriodEnd, 1, 365)
+      if (offset != null) return `${offset} day${offset === 1 ? '' : 's'} after the month ends`
       if (entry.dayOfMonth === 0) return 'End of month'
       const day = intIn(entry.dayOfMonth, 1, 31)
       return day != null ? `Day ${day} of the month` : 'Monthly'
     }
     case 'quarterly': {
-      const days = intIn(entry.daysAfterPeriodEnd, 1, 31)
+      const days = intIn(entry.daysAfterPeriodEnd, 1, 365)
       return days != null ? `${days} day${days === 1 ? '' : 's'} after the quarter ends` : 'Quarterly'
     }
     case 'annual': {
-      const days = intIn(entry.daysAfterPeriodEnd, 1, 120)
+      const days = intIn(entry.daysAfterPeriodEnd, 1, 365)
       const fiscal = parseFiscalYearEnd(entry.fiscalYearEnd)
       if (days == null) return 'Annual'
       return fiscal
@@ -370,6 +404,26 @@ export function resolveRoutineEntries(
     out[t.key] = sanitizeRoutineEntry(stored?.[t.key], t.defaultEntry)
   }
   return out
+}
+
+export function rebindRoutineScheduleToClose(
+  tasks: RoutineTaskDef[],
+  stored: RoutineSchedule | null | undefined,
+  previousTasks: RoutineTaskDef[] = tasks,
+): RoutineSchedule {
+  const entries = resolveRoutineEntries(tasks, stored)
+  const previousByKey = new Map(previousTasks.map((task) => [task.key, task]))
+  for (const task of tasks) {
+    const previousDefault = previousByKey.get(task.key)?.defaultEntry ?? task.defaultEntry
+    const current = sanitizeRoutineEntry(stored?.[task.key], previousDefault)
+    if (current.followClose !== true) continue
+    entries[task.key] = {
+      ...task.defaultEntry,
+      order: current.order,
+      followClose: true,
+    }
+  }
+  return entries
 }
 
 /** Task keys per bucket, sorted by entry.order (ties break by derivation order). */
@@ -446,6 +500,7 @@ export interface RoutineSeedSpec {
   scheduleType: ScheduleType
   daysOfWeek: string | null
   dayOfMonth: number | null
+  daysAfterPeriodEnd?: number | null
   weekday: number | null
   weekOfMonth: number | null
   anchorMonth: number | null
@@ -492,6 +547,7 @@ export function planRoutineSeeds(
         scheduleType: def.sourceSchedule.scheduleType,
         daysOfWeek: def.sourceSchedule.daysOfWeek ?? null,
         dayOfMonth: def.sourceSchedule.dayOfMonth ?? null,
+        daysAfterPeriodEnd: def.sourceSchedule.daysAfterPeriodEnd ?? null,
         weekday: def.sourceSchedule.weekday ?? null,
         weekOfMonth: def.sourceSchedule.weekOfMonth ?? null,
         anchorMonth: def.sourceSchedule.anchorMonth ?? null,
@@ -505,6 +561,7 @@ export function planRoutineSeeds(
       scheduleType: shape.scheduleType,
       daysOfWeek: shape.daysOfWeek,
       dayOfMonth: shape.dayOfMonth,
+      daysAfterPeriodEnd: shape.daysAfterPeriodEnd ?? null,
       weekday: null,
       weekOfMonth: null,
       anchorMonth: shape.anchorMonth,

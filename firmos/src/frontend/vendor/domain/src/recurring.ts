@@ -39,6 +39,8 @@ export interface RecurringRuleShape {
   week_of_month?: number | null;
   /** 1-12, for quarterly and longer */
   anchor_month?: number | null;
+  /** Calendar days after the period end; takes precedence over in-month fields. */
+  days_after_period_end?: number | null;
   /** Weekly cadence interval (J3, meeting #3 R4): 2 = every other week.
    *  Absent/1 = every week. Only meaningful for weekly rules. */
   week_interval?: number | null;
@@ -107,6 +109,41 @@ export function resolveDayInMonth(
   return Math.min(fallbackDay, last);
 }
 
+function periodOffset(rule: RecurringRuleShape): number | null {
+  const days = rule.days_after_period_end;
+  return days != null && Number.isInteger(days) && days >= 1 && days <= 365 ? days : null;
+}
+
+function occurrenceInPeriodMonth(
+  rule: RecurringRuleShape,
+  year: number,
+  month: number,
+  fallbackDay: number,
+): LocalDate {
+  const offset = periodOffset(rule);
+  if (offset != null) return addDays({ year, month, day: lastDayOfMonth(year, month) }, offset);
+  return { year, month, day: resolveDayInMonth(rule, year, month, fallbackDay) };
+}
+
+function periodSearchStart(date: LocalDate, rule: RecurringRuleShape): Month {
+  return addMonths({ year: date.year, month: date.month }, periodOffset(rule) == null ? 0 : -14);
+}
+
+/** The accounting period whose end plus the configured offset produced a due date. */
+export function workPeriodForOccurrence(
+  rule: RecurringRuleShape,
+  occurrence: LocalDate,
+): Month | null {
+  if (periodOffset(rule) == null) return null;
+  let cursor = periodSearchStart(occurrence, rule);
+  for (let i = 0; i < 30; i++) {
+    const candidate = occurrenceInPeriodMonth(rule, cursor.year, cursor.month, occurrence.day);
+    if (compareLocalDate(candidate, occurrence) === 0) return cursor;
+    cursor = addMonths(cursor, 1);
+  }
+  return null;
+}
+
 /** True when a 1-based month is on this rule's anchor cadence (always true when no anchor). */
 function isCadenceMonth(rule: RecurringRuleShape, month: number, step: number): boolean {
   if (!rule.anchor_month) return true;
@@ -148,11 +185,10 @@ export function advanceNextRun(rule: RecurringRuleShape): LocalDate {
     }
     default: {
       const step = STEP_MONTHS[rule.schedule_type] ?? 1;
-      let cursor: Month = { year: from.year, month: from.month };
+      let cursor = periodSearchStart(from, rule);
       for (let i = 0; i < 120; i++) {
         if (isCadenceMonth(rule, cursor.month, step)) {
-          const day = resolveDayInMonth(rule, cursor.year, cursor.month, from.day);
-          const candidate = { year: cursor.year, month: cursor.month, day };
+          const candidate = occurrenceInPeriodMonth(rule, cursor.year, cursor.month, from.day);
           if (compareLocalDate(candidate, from) > 0) return candidate;
         }
         cursor = addMonths(cursor, rule.anchor_month ? 1 : step);
@@ -197,11 +233,10 @@ export function nextRunFrom(rule: RecurringRuleShape, anchor: LocalDate): LocalD
     default: {
       const step = STEP_MONTHS[rule.schedule_type] ?? 1;
       const fallbackDay = rule.next_run ? asLocalDate(rule.next_run).day : anchor.day;
-      let cursor: Month = { year: anchor.year, month: anchor.month };
+      let cursor = periodSearchStart(anchor, rule);
       for (let i = 0; i < 120; i++) {
         if (isCadenceMonth(rule, cursor.month, step)) {
-          const day = resolveDayInMonth(rule, cursor.year, cursor.month, fallbackDay);
-          const candidate = { year: cursor.year, month: cursor.month, day };
+          const candidate = occurrenceInPeriodMonth(rule, cursor.year, cursor.month, fallbackDay);
           if (compareLocalDate(candidate, anchor) >= 0) return candidate;
         }
         cursor = addMonths(cursor, rule.anchor_month ? 1 : step);

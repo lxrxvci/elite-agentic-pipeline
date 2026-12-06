@@ -41,8 +41,8 @@ describe('routine calendar (E1)', () => {
     for (const friday of [7, 14, 21, 28]) {
       expect(plot.get(friday)).toContain('weekly')
     }
-    // Client questions keeps its 25th touchpoint.
-    expect(plot.get(25)).toContain('monthly')
+    // Client questions shares the close target; the old 25th remains empty.
+    expect(plot.get(25)).toBeUndefined()
     // A plain Wednesday (12th) has nothing.
     expect(plot.get(12)).toBeUndefined()
     // The EOY checklist (annual, calendar year-end) plots in January.

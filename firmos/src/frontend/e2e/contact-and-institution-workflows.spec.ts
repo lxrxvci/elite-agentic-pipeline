@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { AxeBuilder } from '@axe-core/playwright'
-import { inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 
-import { institutions, sopTemplates } from '../src/db/schema'
+import { clients, contacts, institutions, sopTemplates } from '../src/db/schema'
 import { OWNER_COOKIES_FILE } from './global-setup'
 
 test.beforeEach(async ({ context, baseURL }) => {
@@ -36,6 +36,45 @@ test('a contact persists before conversion and links to the resumable intake', a
   await page.getByRole('link', { name: 'Resume intake' }).click()
   await expect(page).toHaveURL(intakeUrl)
   await expect(page.getByTestId('question-screen')).toHaveAttribute('data-question', 'tax-structure')
+})
+
+test('contact workbench edits and links people in both directions', async ({ page }) => {
+  process.env.DATABASE_URL ??= `postgres://${process.env.USER ?? 'postgres'}@localhost:5432/firmos`
+  const { db } = await import('../src/db')
+  const [client] = await db.select().from(clients).orderBy(clients.id).limit(1)
+  const [contact, reverse] = await db.insert(contacts).values([
+    { firstName: 'Browser Matrix', lastName: 'Contact', email: 'browser-matrix@example.com', phone: '5035557788', emails: ['browser-matrix@example.com'], phones: ['5035557788'] },
+    { firstName: 'Reverse Link', lastName: 'Contact', email: 'reverse-link@example.com' },
+  ]).returning()
+  try {
+    await page.goto('/contacts')
+    await page.getByTestId('contact-directory-search').fill('7788')
+    await expect(page.getByTestId('contact-row')).toHaveCount(1)
+    await page.getByTestId(`manage-contact-${contact.id}`).click()
+    await page.getByLabel('Email', { exact: true }).fill('matrix-updated@example.com')
+    await page.getByTestId('save-contact-details').click()
+    await expect(page.getByText('Contact details saved.', { exact: true })).toBeVisible()
+    await page.getByTestId('contact-business-picker-input').click()
+    await page.getByTestId(`contact-business-picker-option-${client.id}`).click()
+    await page.getByTestId('assign-contact-business').click()
+    await expect(page.getByTestId('contact-business-links')).toContainText(client.dbaName ?? client.legalName)
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: 'test-results/december/contacts-desktop.png', fullPage: true })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await page.screenshot({ path: 'test-results/december/contacts-mobile.png', fullPage: true })
+    await page.keyboard.press('Escape')
+
+    await page.goto(`/clients/${client.id}`)
+    const reversePicker = page.getByTestId('client-contact-picker-input')
+    await reversePicker.fill('Reverse Link')
+    await page.getByTestId(`client-contact-picker-option-contact-${reverse.id}`).click()
+    await expect(page.getByTestId('contact-row').filter({ hasText: 'Reverse Link Contact' })).toBeVisible()
+    const [updated] = await db.select().from(contacts).where(eq(contacts.id, contact.id))
+    expect(updated.email).toBe('matrix-updated@example.com')
+  } finally {
+    await db.delete(contacts).where(inArray(contacts.id, [contact.id, reverse.id]))
+  }
 })
 
 test('admin previews and merges institutions with an explicit SOP choice', async ({ page }) => {

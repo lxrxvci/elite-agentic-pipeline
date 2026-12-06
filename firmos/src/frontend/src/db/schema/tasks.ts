@@ -43,6 +43,7 @@ export const recurringTasks = pgTable(
     // Comma-separated, 0 = Sunday (§6.4).
     daysOfWeek: text("days_of_week"),
     dayOfMonth: smallint("day_of_month"),
+    daysAfterPeriodEnd: smallint("days_after_period_end"),
     weekday: smallint("weekday"), // 0 = Sunday
     weekOfMonth: smallint("week_of_month"), // 1-4, or -1 for last
     anchorMonth: smallint("anchor_month"), // 1-12, for quarterly and longer

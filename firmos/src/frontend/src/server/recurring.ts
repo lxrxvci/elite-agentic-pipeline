@@ -119,8 +119,12 @@ export async function runRecurringOnce(today: LocalDate = localToday()): Promise
       // Period from the un-floored due (see header); the catch-up floor only
       // shifts the stored due date (§29 bug: every path applies it).
       const period = workPeriodForRule(
-        { title: rule.title, schedule_type: rule.scheduleType },
-        pushed,
+        {
+          title: rule.title,
+          schedule_type: rule.scheduleType,
+          days_after_period_end: rule.daysAfterPeriodEnd,
+        },
+        rule.daysAfterPeriodEnd != null ? occurrence : pushed,
       );
       const due = effectiveDueDate(pushed, { catchupDate: catchup });
 
