@@ -14,6 +14,12 @@ export type ContactPickerHit = ContactLookupHit | ClientLookupHit
 
 export const CONTACT_SEARCH_DEBOUNCE_MS = 250
 
+const contactNameKey = (name: string) => name
+  .replace(/ \((?:this form's main contact|owner on this form|CPA on this form)\)$/, '')
+  .trim()
+  .replace(/\s+/g, ' ')
+  .toLocaleLowerCase()
+
 export function ContactPicker({
   search,
   onPick,
@@ -23,6 +29,7 @@ export function ContactPicker({
   placeholder = 'Start typing a name…',
   ariaLabel = 'Search existing contacts and clients',
   excludeContactIds = [],
+  currentContacts = [],
   includeContacts = true,
   includeClients = true,
   testidPrefix = 'contact-picker',
@@ -35,6 +42,7 @@ export function ContactPicker({
   placeholder?: string
   ariaLabel?: string
   excludeContactIds?: number[]
+  currentContacts?: Array<{ id?: number | null; name: string }>
   includeContacts?: boolean
   includeClients?: boolean
   testidPrefix?: string
@@ -68,6 +76,10 @@ export function ContactPicker({
   const contactHits = includeContacts ? results.contacts.filter((hit) => !excludeContactIds.includes(hit.id)) : []
   const clientHits = includeClients ? results.clients : []
   const options = [...contactHits, ...clientHits].map((hit) => {
+    const alreadyAdded = hit.kind === 'contact' && currentContacts.some((current) =>
+      (current.id != null && current.id > 0 && current.id === hit.id) ||
+      ((current.id == null || hit.id <= 0) && current.name.trim() !== '' && contactNameKey(current.name) === contactNameKey(hit.name)),
+    )
     const channels = hit.kind === 'contact'
       ? (hit.channels ?? []).map((channel) => {
           const businesses = contactChannelBusinesses(channel).map((business) => business.name)
@@ -84,8 +96,12 @@ export function ContactPicker({
     return {
       id: `${hit.kind}-${hit.id}`,
       label: hit.name,
-      description: hit.kind === 'contact' ? details.join(' · ') || 'Existing contact' : 'Client',
+      description: [
+        alreadyAdded ? 'Already added to this intake' : null,
+        hit.kind === 'contact' ? details.join(' · ') || 'Existing contact' : 'Client',
+      ].filter(Boolean).join(' · '),
       keywords: hit.kind === 'contact' ? details : [],
+      disabled: alreadyAdded,
       testid: `${hit.kind}-${hit.id}`,
       data: hit,
     }

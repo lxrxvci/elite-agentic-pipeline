@@ -1718,9 +1718,10 @@ export function RepeatableScreen({
                 <ContactPicker
                   search={contactSearch}
                   includeClients={false}
-                  excludeContactIds={items
-                    .map((i) => i.contactId)
-                    .filter((id): id is number => typeof id === 'number')}
+                  currentContacts={items.map((item) => ({
+                    id: typeof item.contactId === 'number' && item.contactId > 0 ? item.contactId : null,
+                    name: rep.summarize(item),
+                  }))}
                   ariaLabel="Search existing contacts"
                   placeholder="Search people already on file…"
                   createLabel={(name) => `Add "${name || 'new'}" as a new contact`}
