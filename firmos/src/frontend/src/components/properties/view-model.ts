@@ -59,6 +59,8 @@ export const DEPRECIATION_FIELD_LABELS: Record<DepreciationFieldKey, string> = {
   land_value: 'Land value',
   building_value: 'Building value',
   improvements: 'Improvements',
+  appliances: 'Appliances',
+  furniture: 'Furniture',
   furniture_fixtures: 'Furniture & fixtures',
   other: 'Other depreciable basis',
 }

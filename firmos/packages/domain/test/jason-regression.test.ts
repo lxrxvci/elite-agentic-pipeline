@@ -39,6 +39,15 @@ test("quote_discount_25_off_100_times_18_months_equals_1350", () => {
     baseTotal: 1350,
     discountPercent: null,
     total: 1350,
+    components: [{
+      serviceKey: "bank_feed_management",
+      productName: "Bank Feed Management",
+      bucket: "monthly",
+      quantity: 1,
+      unitPrice: 100,
+      cycleNet: 75,
+      monthlyRate: 75,
+    }],
   });
   const retroLine = quote.lines.find((l) => l.service_key === "retroactive_bookkeeping");
   assert.equal(retroLine?.unit_price, 75);

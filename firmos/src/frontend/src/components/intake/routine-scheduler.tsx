@@ -5,6 +5,8 @@ import {
   DndContext,
   DragOverlay,
   PointerSensor,
+  closestCenter,
+  pointerWithin,
   useDroppable,
   useSensor,
   useSensors,
@@ -261,6 +263,27 @@ function ScheduleControls({
         </div>
       )
     case 'monthly': {
+      if (entry.daysAfterPeriodEnd != null) {
+        const days = entry.daysAfterPeriodEnd
+        return (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <ScheduleNumberInput
+              label={`Days after the month ends for ${task.title}`}
+              value={days}
+              min={1}
+              max={365}
+              onCommit={(n) => onPatch({ daysAfterPeriodEnd: n })}
+              testid={`days-after-${task.key}`}
+            />
+            <span>days after the month ends</span>
+            {days === tierDay && (
+              <span className="rounded bg-accent px-2 py-1 text-xs font-medium text-accent-foreground" data-testid={`close-target-${task.key}`}>
+                Close target: {tierDay} days after period end
+              </span>
+            )}
+          </div>
+        )
+      }
       const selectedDay = entry.dayOfMonth ?? tierDay ?? 15
       return (
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -299,7 +322,7 @@ function ScheduleControls({
             label={`Days after the quarter ends for ${task.title}`}
             value={entry.daysAfterPeriodEnd ?? 15}
             min={1}
-            max={31}
+            max={365}
             onCommit={(n) => onPatch({ daysAfterPeriodEnd: n })}
             testid={`days-after-${task.key}`}
           />
@@ -353,7 +376,7 @@ function ScheduleControls({
               label={`Days after the year end for ${task.title}`}
               value={entry.daysAfterPeriodEnd ?? 15}
               min={1}
-              max={120}
+              max={365}
               onCommit={(n) => onPatch({ daysAfterPeriodEnd: n })}
               testid={`days-after-${task.key}`}
             />
@@ -622,6 +645,11 @@ export function qualifierFor(key: string): TaskQualifier {
   return 'standard'
 }
 
+export function routineCollisionDetection(args: Parameters<typeof pointerWithin>[0]) {
+  const collisions = pointerWithin(args)
+  return collisions.length > 0 ? collisions : closestCenter(args)
+}
+
 export const snapOverlayToCursor: Modifier = ({ activatorEvent, draggingNodeRect, transform }) => {
   if (!draggingNodeRect || !activatorEvent) return transform
   const start = getEventCoordinates(activatorEvent)
@@ -676,7 +704,12 @@ export function RoutineSchedulerScreen({
   const patchEntry = (key: string, patch: Partial<RoutineScheduleEntry>) => {
     const current = entries[key]
     if (!current) return
-    commit({ ...entries, [key]: { ...current, ...patch } })
+    const customizesDate = patch.followClose !== true && (
+      Object.prototype.hasOwnProperty.call(patch, 'dayOfMonth') ||
+      Object.prototype.hasOwnProperty.call(patch, 'daysAfterPeriodEnd')
+    )
+    const nextPatch = customizesDate ? { ...patch, followClose: false } : patch
+    commit({ ...entries, [key]: { ...current, ...nextPatch } })
   }
 
   const removeTask = (key: string) => {
@@ -743,7 +776,13 @@ export function RoutineSchedulerScreen({
 
   return (
     <div className="space-y-4" data-testid="routine-scheduler">
-      <DndContext sensors={sensors} modifiers={[snapOverlayToCursor]} autoScroll onDragStart={onDragStart} onDragEnd={onDragEnd}>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={routineCollisionDetection}
+        autoScroll
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+      >
         {/* Buckets stack full-width: the per-card controls need the room.
             M2 (B6, 10_10 00:31:43-00:32:56): ONE scrollbar - the page's.
             The L1 inner container made two ("the scroll thing is still
@@ -775,7 +814,7 @@ export function RoutineSchedulerScreen({
             />
           ))}
         </div>
-        <DragOverlay>
+        <DragOverlay modifiers={[snapOverlayToCursor]}>
           {activeTask ? (
             /* K1 (E2): width-locked to the source card so the clone reads as
                the same card, positioned by snapOverlayToCursor. */

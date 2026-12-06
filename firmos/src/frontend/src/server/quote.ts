@@ -20,6 +20,7 @@ import {
   type LineBillingConfig,
 } from "@/shared/lib/line-billing";
 import type { RoutineSchedule } from "@/shared/lib/routine-schedule";
+import { isRealEstateIndustry, realEstatePropertiesFor } from "@/shared/lib/real-estate";
 import { estimateLineBucket, taskKeysFor } from "@/components/intake/review-estimate";
 
 import { statementDayForIntakeAccount } from "./accounts-seed";
@@ -85,6 +86,9 @@ function defaultQuantityFor(key: string, answers: IntakeQuoteAnswers): number | 
       ).length;
     }
     case "class_tracking":
+      if (answers.isRealEstateClient === true && isRealEstateIndustry(answers.industry)) {
+        return realEstatePropertiesFor(answers).length;
+      }
       return answers.qboClassNames?.length;
     case "location_tracking":
       return answers.qboLocationNames?.length;

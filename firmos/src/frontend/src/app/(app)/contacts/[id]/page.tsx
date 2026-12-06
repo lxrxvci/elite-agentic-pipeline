@@ -3,7 +3,10 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import { INTAKE_STATUS } from '@/components/intake/format'
+import { ContactEditor } from '@/components/contacts/contact-directory'
 import { getContactHistory } from '@/server/contact-history'
+import { listContacts } from '@/server/clients'
+import { listContactAssignmentOptions } from '@/server/contact-management'
 
 export const metadata: Metadata = { title: 'FirmOS - Contact history' }
 export const dynamic = 'force-dynamic'
@@ -19,9 +22,14 @@ const roleLabels: Record<string, string> = {
 export default async function ContactHistoryPage({ params }: { params: Promise<{ id: string }> }) {
   const id = Number((await params).id)
   if (!Number.isInteger(id) || id <= 0) notFound()
-  const result = await getContactHistory(id)
+  const [result, { rows }, clientOptions] = await Promise.all([
+    getContactHistory(id),
+    listContacts(),
+    listContactAssignmentOptions(),
+  ])
   if (!result) notFound()
-  const { contact, clients, intakes } = result
+  const { contact, intakes } = result
+  const managementRow = rows.find((row) => row.id === id)
   const emails = [...new Set([contact.email, ...(contact.emails ?? [])].filter((value): value is string => Boolean(value)))]
   const phones = [...new Set([contact.phone, ...(contact.phones ?? [])].filter((value): value is string => Boolean(value)))]
 
@@ -44,14 +52,11 @@ export default async function ContactHistoryPage({ params }: { params: Promise<{
         </div>
       </section>
 
-      <section aria-labelledby="contact-clients">
-        <h2 id="contact-clients" className="text-base font-semibold">Businesses and roles</h2>
-        {clients.length > 0 ? (
-          <ul className="mt-3 space-y-2">
-            {clients.map((client) => <li key={`${client.id}-${client.role}`} className="text-sm"><Link href={`/clients/${client.id}`} className="font-medium text-primary hover:underline">{client.name}</Link><span className="text-muted-foreground"> · {client.roleLabel ?? roleLabels[client.role] ?? client.role}</span></li>)}
-          </ul>
-        ) : <p className="mt-2 text-sm text-muted-foreground">No converted client associations yet.</p>}
-      </section>
+      {managementRow && (
+        <section className="border-t border-border pt-6" aria-label="Manage contact">
+          <ContactEditor contact={managementRow} clients={clientOptions} showHistoryLink={false} />
+        </section>
+      )}
 
       <section aria-labelledby="contact-intakes">
         <h2 id="contact-intakes" className="text-base font-semibold">Intake history</h2>

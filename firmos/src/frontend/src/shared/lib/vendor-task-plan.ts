@@ -41,12 +41,19 @@ export function vendorRoutineTasks(
       : assignment.frequency === 'weekly'
         ? { bucket: 'weekly', order: 0, weekdays: [5], everyNWeeks: 1 }
         : assignment.frequency === 'monthly'
-          ? { bucket: 'monthly', order: 0, dayOfMonth: closeDay }
+          ? closeDay > 31
+            ? { bucket: 'monthly', order: 0, daysAfterPeriodEnd: closeDay, followClose: true }
+            : { bucket: 'monthly', order: 0, dayOfMonth: closeDay, followClose: true }
           : assignment.frequency === 'quarterly'
-            ? { bucket: 'quarterly', order: 0, daysAfterPeriodEnd: closeDay }
-            : { bucket: 'annual', order: 0, daysAfterPeriodEnd: closeDay, fiscalYearEnd: null }
+            ? { bucket: 'quarterly', order: 0, daysAfterPeriodEnd: closeDay, followClose: true }
+            : { bucket: 'annual', order: 0, daysAfterPeriodEnd: closeDay, fiscalYearEnd: null, followClose: true }
     const sourceSchedule: RoutineTaskDef['sourceSchedule'] | undefined = assignment.frequency === 'semi_annual'
-      ? { scheduleType: 'semi_annual', anchorMonth, dayOfMonth: closeDay }
+      ? {
+          scheduleType: 'semi_annual',
+          anchorMonth: closeDay > 31 ? (anchorMonth + 10) % 12 + 1 : anchorMonth,
+          dayOfMonth: closeDay > 31 ? null : closeDay,
+          daysAfterPeriodEnd: closeDay > 31 ? closeDay : null,
+        }
       : undefined
     if (sourceSchedule) defaultEntry.keepSourceSchedule = true
     const base = {
@@ -87,15 +94,18 @@ export function vendorCustomRules(
         scheduleType: task.sourceSchedule.scheduleType,
         anchorMonth: task.sourceSchedule.anchorMonth,
         dayOfMonth: task.sourceSchedule.dayOfMonth,
+        daysAfterPeriodEnd: task.sourceSchedule.daysAfterPeriodEnd,
       }
     }
+    const offset = entry.daysAfterPeriodEnd
     return {
       title: task.title,
       description: task.description,
       scheduleType: entry.bucket,
       daysOfWeek: entry.weekdays?.join(','),
       weekInterval: entry.everyNWeeks,
-      dayOfMonth: entry.dayOfMonth ?? entry.daysAfterPeriodEnd ?? closeDay,
+      dayOfMonth: entry.dayOfMonth ?? (offset != null && offset > 31 ? null : offset ?? closeDay),
+      daysAfterPeriodEnd: offset != null && offset > 31 ? offset : null,
       anchorMonth: null,
     }
   })

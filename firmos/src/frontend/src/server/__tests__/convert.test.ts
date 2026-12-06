@@ -294,41 +294,54 @@ describe.skipIf(!reachable)("convertIntakeToClient + cascade", () => {
   it("creates property rows from the real-estate intake answers", async () => {
     const intakeId = await reviewableIntake({
       legalName: "Riverbend Holdings LLC",
+      industry: "Real Estate",
       bookkeepingFrequency: "monthly",
       monthlyCloseTier: "15",
       bookkeepingStartDate: "2026-01-01",
       formData: {
         serviceKeys: ["bank_feed_management"],
+        industry: "Real Estate",
         isRealEstateClient: true,
-        propertyCount: 3,
-        propertyTypes: ["single_family", "commercial"],
-        depreciationTracking: ["land_value", "building_value", "furniture_fixtures", "not_a_bucket"],
+        realEstateProperties: [
+          {
+            name: "River House",
+            propertyType: "single_family",
+            assetBreakdown: ["land_value", "building_value", "appliances", "furniture", "depreciation"],
+          },
+          {
+            name: "Commercial 1",
+            propertyType: "commercial",
+            assetBreakdown: ["building_value", "improvements"],
+          },
+          { name: "Single-family 2", propertyType: "single_family", assetBreakdown: [] },
+        ],
       },
     });
 
-    // L6 (I3): conversion requires the accepted state first.
     await markIntakeAccepted(intakeId);
     const result = await convertIntakeToClient(intakeId, {}, managerDana, TEST_TODAY);
     expect(result.propertiesCreated).toBe(3);
 
     const [client] = await db.select().from(clients).where(eq(clients.id, result.clientId));
     expect(client.isRealEstateClient).toBe(true);
+    expect(client.qboClassNames).toEqual(["River House", "Commercial 1", "Single-family 2"]);
 
     const rows = await db.select().from(properties).where(eq(properties.clientId, client.id));
     expect(rows).toHaveLength(3);
-    // The count is honored and the chosen types cycle across the rows.
-    expect(rows.map((r) => r.name).sort()).toEqual(["Property 1", "Property 2", "Property 3"]);
     const byName = new Map(rows.map((r) => [r.name, r]));
-    expect(byName.get("Property 1")?.propertyType).toBe("single_family");
-    expect(byName.get("Property 2")?.propertyType).toBe("commercial");
-    expect(byName.get("Property 3")?.propertyType).toBe("single_family");
-    // Depreciation toggles land as unknown-value entries; junk keys drop out.
-    const depreciation = byName.get("Property 1")?.depreciation as Record<
+    expect([...byName.keys()].sort()).toEqual(["Commercial 1", "River House", "Single-family 2"]);
+    expect(byName.get("River House")?.propertyType).toBe("single_family");
+    expect(byName.get("Commercial 1")?.propertyType).toBe("commercial");
+    expect(byName.get("Single-family 2")?.propertyType).toBe("single_family");
+    const depreciation = byName.get("River House")?.depreciation as Record<
       string,
       { value: number | null; known: boolean }
     >;
-    expect(Object.keys(depreciation).sort()).toEqual(["building_value", "furniture_fixtures", "land_value"]);
+    expect(Object.keys(depreciation).sort()).toEqual(["appliances", "building_value", "furniture", "land_value"]);
     expect(depreciation.land_value).toEqual({ value: null, known: false });
+    expect(byName.get("River House")?.trackDepreciation).toBe(true);
+    expect(byName.get("Commercial 1")?.trackDepreciation).toBe(false);
+    expect(byName.get("Single-family 2")?.depreciation).toBeNull();
   });
 
   it("creates no property rows for non-real-estate intakes", async () => {
@@ -344,6 +357,27 @@ describe.skipIf(!reachable)("convertIntakeToClient + cascade", () => {
     expect(result.propertiesCreated).toBe(0);
     const rows = await db.select().from(properties).where(eq(properties.clientId, result.clientId));
     expect(rows).toHaveLength(0);
+  });
+
+  it("does not convert hidden real-estate answers after the industry changes", async () => {
+    const intakeId = await reviewableIntake({
+      legalName: "Web Studio With Legacy Property Answers",
+      industry: "Web development",
+      bookkeepingFrequency: "monthly",
+      bookkeepingStartDate: "2026-01-01",
+      formData: {
+        serviceKeys: ["bank_feed_management"],
+        industry: "Web development",
+        isRealEstateClient: true,
+        realEstateProperties: [{ name: "Hidden Property", propertyType: "land", assetBreakdown: ["land_value"] }],
+      },
+    });
+    await markIntakeAccepted(intakeId);
+    const result = await convertIntakeToClient(intakeId, {}, managerDana, TEST_TODAY);
+    expect(result.propertiesCreated).toBe(0);
+    const [client] = await db.select().from(clients).where(eq(clients.id, result.clientId));
+    expect(client.isRealEstateClient).toBe(false);
+    expect(await db.select().from(properties).where(eq(properties.clientId, result.clientId))).toEqual([]);
   });
 
   it("I3: maps per-type accounts with proof categories, institution links, and login-access vault slots", async () => {
@@ -1836,9 +1870,9 @@ describe.skipIf(!reachable)("J3 routine-schedule conversion (meeting #3, R1-R5)"
     for (const [title, row] of legacyRules) {
       expect(shapeOf(scheduledRules.get(title)!), title).toEqual(shapeOf(row));
     }
-    // Sanity: the four defaults, tier-day due dates (client questions = 25th).
+    // Sanity: all four defaults share the selected close target.
     expect(legacyRules.get("Categorize Transactions")?.dayOfMonth).toBe(10);
-    expect(legacyRules.get("Client Questions")?.dayOfMonth).toBe(25);
+    expect(legacyRules.get("Client Questions")?.dayOfMonth).toBe(10);
   });
 
   it("monthly_defaults_to_close_tier_day", async () => {
@@ -1861,7 +1895,7 @@ describe.skipIf(!reachable)("J3 routine-schedule conversion (meeting #3, R1-R5)"
     expect(rules.get("Categorize Transactions")?.dayOfMonth).toBe(10);
     expect(rules.get("Reconcile Accounts")?.dayOfMonth).toBe(10);
     expect(rules.get("Send Reports")?.dayOfMonth).toBe(10);
-    expect(rules.get("Client Questions")?.dayOfMonth).toBe(25);
+    expect(rules.get("Client Questions")?.dayOfMonth).toBe(10);
   });
 
   it("weekly_every_2_weeks_on_friday_materializes_correctly", async () => {
@@ -1907,6 +1941,37 @@ describe.skipIf(!reachable)("J3 routine-schedule conversion (meeting #3, R1-R5)"
       .from(tasks)
       .where(and(eq(tasks.recurringTaskId, rule.id), eq(tasks.clientId, result.clientId)));
     expect(after.map((t) => t.dueDate).sort()).toEqual(["2026-08-07", "2026-08-21"]);
+  });
+
+  it("converts a custom 45-day monthly close with its source period intact", async () => {
+    const intakeId = await reviewableIntake({
+      ...SCHEDULE_BASE,
+      legalName: "Forty-five Day Intake Co",
+      formData: {
+        ...(SCHEDULE_BASE.formData ?? {}),
+        closeDeadlineChoice: "other",
+        closeDeadlineDaysAfterEnd: 45,
+        routineSchedule: {
+          categorize_transactions: { bucket: "monthly", order: 0 },
+          reconcile_accounts: { bucket: "monthly", order: 1 },
+          client_questions: { bucket: "monthly", order: 2 },
+          send_reports: { bucket: "monthly", order: 3 },
+        },
+      },
+    });
+    await markIntakeAccepted(intakeId);
+    const result = await convertIntakeToClient(intakeId, {}, managerDana, TEST_TODAY);
+    const rule = (await rulesFor(result.clientId)).get("Send Reports")!;
+    expect(rule).toMatchObject({ scheduleType: "monthly", dayOfMonth: null, daysAfterPeriodEnd: 45 });
+    const generated = await db.select().from(tasks).where(eq(tasks.recurringTaskId, rule.id));
+    expect(generated.map((task) => ({ due: task.dueDate, year: task.attributedYear, month: task.attributedMonth }))).toEqual([
+      { due: "2026-08-14", year: 2026, month: 6 },
+    ]);
+    expect(rule.nextRun).toBe("2026-09-14");
+    await runRecurringOnce({ year: 2026, month: 12, day: 15 });
+    const october = (await db.select().from(tasks).where(eq(tasks.recurringTaskId, rule.id)))
+      .find((task) => task.dueDate === "2026-12-15");
+    expect(october).toMatchObject({ attributedYear: 2026, attributedMonth: 10 });
   });
 
   it("annual_fiscal_yearend_plus_45_days", async () => {
@@ -2340,10 +2405,8 @@ describe.skipIf(!reachable)("J5 full-graph: every J1-J4 shape converts end-to-en
     expect(resynced.find((l) => l.service_key === "account_reconciliations")?.quantity).toBe(2);
   });
 
-  // L5 (J3, 10_06 01:10:10): "is everything just grouped into owner's
-  // equity? Are we doing contributions, distributions, net investment
-  // gain/loss? Are we breaking it down by owner?" The intake's equity
-  // answers drive the seeded equity accounts.
+  // Current equity choices seed per-owner accounts. Stale net-investment picks
+  // from older drafts do not create accounts.
   it("L5/J3: equity_answers_seed_accounts_at_conversion - breakdown per owner", async () => {
     const intakeId = await reviewableIntake({
       legalName: "Equity Seed Co",
@@ -2370,13 +2433,12 @@ describe.skipIf(!reachable)("J5 full-graph: every J1-J4 shape converts end-to-en
       .map((r) => r.name)
       .sort();
     expect(equityRows).toEqual([
-      "Net Investment Gain/Loss - Daniel Reyes",
-      "Net Investment Gain/Loss - Wren Okafor",
       "Owner Contributions - Daniel Reyes",
       "Owner Contributions - Wren Okafor",
       "Owner Distributions - Daniel Reyes",
       "Owner Distributions - Wren Okafor",
     ]);
+    expect(equityRows.some((name) => name.includes("Net Investment"))).toBe(false);
   });
 
   it("L5/J3: grouped seeds a single owner's-equity account; unanswered keeps the default pair", async () => {

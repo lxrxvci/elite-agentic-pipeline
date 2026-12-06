@@ -636,45 +636,6 @@ describe('I3 account count cards (plan §1 screen 7)', () => {
   })
 })
 
-describe('I3 online-access checklist (plan §1 screen 10)', () => {
-  const q = findQuestion('access', 'online-access')!
-  const withAccounts: WizardAnswers = {
-    checkingAccounts: [
-      { name: 'Operating', accountType: 'checking', proofCategory: 'statement', institution: 'Chase' },
-      { name: 'Payroll', accountType: 'checking', proofCategory: 'statement', institution: 'Columbia' },
-    ],
-    vehicleAssets: [{ name: 'Transit', accountType: 'vehicle', proofCategory: 'bill_of_sale' }],
-  }
-
-  it('renders the statement-proof accounts as checklist cards and checks set the flag', () => {
-    render(<Harness q={q} initial={withAccounts} />)
-    const operating = screen.getByTestId('check-checkingAccounts:0')
-    expect(operating).toHaveTextContent('Operating')
-    expect(operating).toHaveTextContent('Checking · Chase')
-    expect(screen.getByTestId('check-checkingAccounts:1')).toHaveTextContent('Payroll')
-    // The bill-of-sale vehicle never appears.
-    expect(screen.queryByText('Transit')).toBeNull()
-    fireEvent.click(operating)
-    expect(operating).toHaveAttribute('aria-checked', 'true')
-    const committed = answersNow().checkingAccounts ?? []
-    expect(committed[0]?.grantLoginAccess).toBe(true)
-    expect(committed[1]?.grantLoginAccess).toBe(false)
-  })
-
-  it('a mini-form-checked account starts checked on the checklist', () => {
-    render(
-      <Harness
-        q={q}
-        initial={{
-          ...withAccounts,
-          checkingAccounts: [{ ...withAccounts.checkingAccounts![0], grantLoginAccess: true }],
-        }}
-      />,
-    )
-    expect(screen.getByTestId('check-checkingAccounts:0')).toHaveAttribute('aria-checked', 'true')
-  })
-})
-
 // ── J1 (meeting #3): contact dedup UI, database dropdowns, merchant flag ──
 
 const WREN_HIT: ContactLookupResults = {
@@ -729,8 +690,37 @@ describe('contact_picker_never_duplicates_a_person - UI half (J1, C5)', () => {
     })
     expect(screen.getByTestId('entity-chip')).toHaveTextContent('Wren Okafor')
     expect(screen.getByTestId('entity-chip')).toHaveTextContent('linked from the existing record')
-    // The draft form stayed empty - nothing new was created.
-    expect(screen.getByLabelText('First name')).toHaveValue('')
+    // Linking an existing person never opens the create-new form.
+    expect(screen.queryByLabelText('First name')).not.toBeInTheDocument()
+  })
+
+  it('reveals the create form only from the pinned Add New Contact action', async () => {
+    const search = vi.fn(async () => ({ contacts: [], clients: [] }))
+    render(<Harness q={findQuestion('entity', 'contacts')!} initial={{}} contactSearch={search} />)
+    expect(screen.queryByLabelText('First name')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('contact-picker-input'))
+    const listbox = await screen.findByTestId('contact-picker-listbox')
+    expect(listbox.firstElementChild).toHaveAttribute('data-testid', 'contact-picker-add-toggle')
+    fireEvent.click(screen.getByTestId('contact-picker-add-toggle'))
+    fireEvent.change(screen.getByTestId('contact-picker-add-input'), { target: { value: 'Wren Okafor' } })
+    fireEvent.click(screen.getByTestId('contact-picker-add-submit'))
+    expect(await screen.findByLabelText('First name')).toHaveValue('Wren')
+    expect(screen.getByLabelText('Last name')).toHaveValue('Okafor')
+    expect(answersNow().contacts ?? []).toHaveLength(0)
+  })
+
+  it('requires confirmation before creating a same-name contact', async () => {
+    const search = vi.fn(async () => WREN_HIT)
+    render(<Harness q={findQuestion('entity', 'contacts')!} initial={{}} contactSearch={search} />)
+    fireEvent.click(screen.getByTestId('contact-picker-input'))
+    fireEvent.click(await screen.findByTestId('contact-picker-add-toggle'))
+    fireEvent.change(screen.getByTestId('contact-picker-add-input'), { target: { value: 'Wren Okafor' } })
+    fireEvent.click(screen.getByTestId('contact-picker-add-submit'))
+    fireEvent.click(await screen.findByTestId('add-another'))
+    expect(await screen.findByTestId('duplicate-contact-choice')).toHaveTextContent('Wren Okafor')
+    expect(answersNow().contacts ?? []).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Use this contact' }))
+    expect(answersNow().contacts?.[0]).toMatchObject({ contactId: 55, firstName: 'Wren', lastName: 'Okafor' })
   })
 
   it('an already-linked contact is excluded from further results', async () => {

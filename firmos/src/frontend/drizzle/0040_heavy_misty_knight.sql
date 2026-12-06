@@ -1,0 +1,1 @@
+ALTER TABLE "recurring_tasks" ADD COLUMN "days_after_period_end" smallint;

@@ -6,6 +6,13 @@ import { accountLabel, normalizeLast4 } from '@/shared/lib/account-label'
 import { contactChannelBusinesses, type ContactChannel } from '@/shared/lib/contact-channels'
 import { EQUITY_BREAKDOWN_VALUES, equityBreakdownOptionsFor } from '@/shared/lib/account-types'
 import { closeDeadlineChoice, closeDeadlineDay } from '@/shared/lib/closing-deadline'
+import {
+  isRealEstateIndustry,
+  PROPERTY_ASSET_OPTIONS,
+  PROPERTY_TYPE_LABELS as SHARED_PROPERTY_TYPE_LABELS,
+  propertyTypeLabel,
+  realEstatePropertiesFor,
+} from '@/shared/lib/real-estate'
 import { vendorRoutineTasks } from '@/shared/lib/vendor-task-plan'
 import {
   DEFAULT_RECURRING_RULES,
@@ -22,6 +29,7 @@ import {
 import {
   ROUTINE_BUCKET_LABELS,
   ROUTINE_BUCKETS,
+  rebindRoutineScheduleToClose,
   resolveRoutineEntries,
   routineBucketOrder,
   type RoutineScheduleEntry,
@@ -93,9 +101,11 @@ const PAYROLL_DAY_OPTIONS = Array.from({ length: 31 }, (_, index) => {
   return { value: day, label: day }
 })
 const PAYROLL_MONTH_END_OPTIONS = [
-  ...PAYROLL_DAY_OPTIONS,
+  ...PAYROLL_DAY_OPTIONS.slice(0, 28),
   { value: '0', label: 'End of month' },
 ]
+const normalizePayrollMonthEnd = (day: number | null | undefined): number | null | undefined =>
+  day != null && day >= 29 && day <= 31 ? 0 : day
 const payrollDayLabel = (day: number | null | undefined): string =>
   day === 0 ? 'end of month' : day == null ? '?' : String(day)
 
@@ -114,7 +124,6 @@ const hasSoftwareSetup = (a: WizardAnswers): boolean =>
   str(a.quickbooksStatus) != null && a.quickbooksStatus !== 'existing'
 const softwareDisplayName = (a: WizardAnswers): string =>
   hasQbo(a) ? (a.quickbooksStatus === 'desktop' ? 'QuickBooks Desktop' : 'QuickBooks Online') : (str(a.quickbooksStatus) ?? 'accounting software')
-const isRealEstate = (a: WizardAnswers): boolean => a.isRealEstateClient === true
 
 // ── Question definition types ─────────────────────────────────────────────
 
@@ -219,7 +228,7 @@ export interface RepeatableDef {
   itemsNote?: (items: Array<Record<string, unknown>>, a: WizardAnswers) => string | null
 }
 
-export type QuestionType = 'select' | 'multi' | 'fields' | 'repeatable' | 'checklist' | 'account-count' | 'yes-no-list' | 'routine-scheduler' | 'vendor-setup' | 'payment-instructions'
+export type QuestionType = 'select' | 'multi' | 'fields' | 'repeatable' | 'checklist' | 'account-count' | 'yes-no-list' | 'routine-scheduler' | 'vendor-setup' | 'payment-instructions' | 'property-setup'
 
 /** J2 (meeting #3, E1-E3): a yes answer on the question opens a blocking
  *  note overlay - the explanation is required before the wizard moves on.
@@ -320,6 +329,10 @@ export interface ContactPickerDef {
   /** K4 (B6): main-contact prefills phone too. */
   phoneKey?: 'contactPhone'
   placeholder: string
+  /** Restrict lookup and creation to the record kind requested by the card. */
+  mode?: 'all' | 'cpa' | 'client' | 'referral'
+  /** Hide the manual fields until the pinned Add New action is chosen. */
+  createFirst?: boolean
 }
 
 export interface QuestionDef {
@@ -882,6 +895,9 @@ export function qualifyingFactorFor(serviceKey: string, a: WizardAnswers): Quali
   if (serviceKey === 'qbo_setup' || serviceKey === 'software_setup') {
     return { reason: `${softwareDisplayName(a)} setup`, chapterId: 'software', questionId: 'qbo-setup' }
   }
+  if (serviceKey === 'class_tracking' && a.isRealEstateClient === true && isRealEstateIndustry(a.industry)) {
+    return { reason: 'Real estate: track by property', chapterId: 'real-estate', questionId: 're-yes' }
+  }
   switch (serviceKey) {
     case 'bank_feed_management':
     case 'account_reconciliations':
@@ -1039,24 +1055,10 @@ export function foldPaymentMethod(value: string): string {
   return PAYMENT_METHOD_FOLD_MAP.get(value.toLowerCase().trim()) ?? value
 }
 
-export const PROPERTY_TYPE_LABELS: Record<string, string> = {
-  single_family: 'Single-family rental',
-  multi_family: 'Multi-family',
-  commercial: 'Commercial',
-  land: 'Land',
-  mixed_use: 'Mixed use',
-}
-
-/**
- * Depreciation buckets, keyed by the canonical §20 depreciation fields
- * (shared/lib/proforma DEPRECIATION_FIELDS) so conversion can drop the
- * toggles straight into each property's depreciation breakdown.
- */
+export const PROPERTY_TYPE_LABELS: Record<string, string> = SHARED_PROPERTY_TYPE_LABELS
 export const DEPRECIATION_BUCKET_LABELS: Record<string, string> = {
-  land_value: 'Land',
-  building_value: 'Building',
-  improvements: 'Improvements',
-  furniture_fixtures: 'Appliances and furniture',
+  ...Object.fromEntries(PROPERTY_ASSET_OPTIONS.map((option) => [option.value, option.label])),
+  furniture_fixtures: 'Appliances and furniture (legacy)',
 }
 
 // ── Branch-derived services ───────────────────────────────────────────────
@@ -1112,6 +1114,7 @@ export function effectiveServiceKeys(a: WizardAnswers, today?: { year: number; m
     if (on) set.add(k)
     else set.delete(k)
   }
+  if (a.isRealEstateClient === true && isRealEstateIndustry(a.industry)) set.add('class_tracking')
 
   // R7: retroactive scope derives from the books-start month being before
   // the current month. Legacy includeRetroactive flags on old intakes no
@@ -1396,8 +1399,7 @@ export function splitAccountsByType(accounts: IntakeAccountInput[]): Pick<
   return out
 }
 
-/** One entry in the online-access checklist: a statement-proof account from
- *  any of the six per-type arrays, keyed stably by array + index. */
+/** One statement-proof account reference, keyed stably by array + index. */
 export interface StatementAccountRef {
   key: string
   answerKey: AccountCountDef['answerKey']
@@ -1405,9 +1407,7 @@ export interface StatementAccountRef {
   item: IntakeAccountInput
 }
 
-/** I3 (plan §1 screen 10, 00:49:44): the checklist pulls every account whose
- *  proof category is "statement" - money accounts always qualify (locked),
- *  loans/assets only when their proof pick is statement. */
+/** Statement-bearing account references in intake order, used by review summaries. */
 export function statementAccountRefs(a: WizardAnswers): StatementAccountRef[] {
   const out: StatementAccountRef[] = []
   for (const def of ACCOUNT_COUNT_DEFS) {
@@ -1420,24 +1420,6 @@ export function statementAccountRefs(a: WizardAnswers): StatementAccountRef[] {
     })
   }
   return out
-}
-
-/** The online-access checklist write: checked keys get grantLoginAccess
- *  true, unchecked statement accounts get it false, and non-statement
- *  accounts are never touched. */
-export function applyOnlineAccess(a: WizardAnswers, checkedKeys: string[]): Partial<WizardAnswers> {
-  const checked = new Set(checkedKeys)
-  const patch: Record<string, unknown> = {}
-  for (const def of ACCOUNT_COUNT_DEFS) {
-    const items = (a[def.answerKey] as IntakeAccountInput[] | undefined) ?? []
-    if (items.length === 0) continue
-    patch[def.answerKey] = items.map((item, index) => {
-      const proof = item.proofCategory ?? def.defaultProof
-      if (proof !== 'statement') return item
-      return { ...item, grantLoginAccess: checked.has(`${def.answerKey}:${index}`) }
-    })
-  }
-  return patch as Partial<WizardAnswers>
 }
 
 /** Short label for a checklist row / review badge on LEGACY accounts (no
@@ -1465,8 +1447,8 @@ export function accountRefLabel(item: IntakeAccountInput): string {
 
 export const ROUTINE_SCHEDULER_QUESTION_ID = 'routine-scheduler'
 
-/** The close tier day as a number; unset or a custom answer falls back to 15
- *  (the same fallback effectiveServiceKeys and convert.ts use). */
+/** The close target in calendar days after period end. The legacy 5/10/15
+ *  pricing tier remains separate; an absent custom answer falls back to 15. */
 export function closeTierDay(a: WizardAnswers): ReturnType<typeof closeDeadlineDay> {
   return closeDeadlineDay(a)
 }
@@ -1491,16 +1473,28 @@ function behaviorNoteFor(a: WizardAnswers, questionId: string): string | null {
  * has no bucket (R4 names five): the card sits in Annual and conversion keeps
  * the exact pre-J3 semi-annual cadence via keepSourceSchedule.
  */
+function withReboundCloseSchedule(a: WizardAnswers, patch: Partial<WizardAnswers>): Partial<WizardAnswers> {
+  if (a.routineSchedule == null) return patch
+  const next = { ...a, ...patch }
+  return {
+    ...patch,
+    routineSchedule: rebindRoutineScheduleToClose(deriveRoutineTasks(next), a.routineSchedule, deriveRoutineTasks(a)),
+  }
+}
+
 function closeCadencePlacement(
   a: WizardAnswers,
   day: number,
 ): Pick<RoutineTaskDef, 'defaultEntry' | 'sourceSchedule'> {
   const { bookkeepingFrequency: freq = 'monthly' } = a
+  const closeLink = day === closeTierDay(a) ? { followClose: true as const } : {}
+  const crossesMonth = day > 31
+  const monthlyFields = crossesMonth ? { daysAfterPeriodEnd: day } : { dayOfMonth: day }
   switch (freq) {
     case 'quarterly':
-      return { defaultEntry: { bucket: 'quarterly', order: 0, daysAfterPeriodEnd: day } }
+      return { defaultEntry: { bucket: 'quarterly', order: 0, daysAfterPeriodEnd: day, ...closeLink } }
     case 'annual':
-      return { defaultEntry: { bucket: 'annual', order: 0, daysAfterPeriodEnd: day, fiscalYearEnd: null } }
+      return { defaultEntry: { bucket: 'annual', order: 0, daysAfterPeriodEnd: day, fiscalYearEnd: null, ...closeLink } }
     case 'semi_annual':
       return {
         defaultEntry: {
@@ -1509,11 +1503,17 @@ function closeCadencePlacement(
           daysAfterPeriodEnd: day,
           fiscalYearEnd: null,
           keepSourceSchedule: true,
+          ...closeLink,
         },
-        sourceSchedule: { scheduleType: 'semi_annual', anchorMonth: schedulerAnchorMonth(a), dayOfMonth: day },
+        sourceSchedule: {
+          scheduleType: 'semi_annual',
+          anchorMonth: crossesMonth ? (schedulerAnchorMonth(a) + 10) % 12 + 1 : schedulerAnchorMonth(a),
+          dayOfMonth: crossesMonth ? null : day,
+          ...(crossesMonth ? { daysAfterPeriodEnd: day } : {}),
+        },
       }
     default:
-      return { defaultEntry: { bucket: 'monthly', order: 0, dayOfMonth: day } }
+      return { defaultEntry: { bucket: 'monthly', order: 0, ...monthlyFields, ...closeLink } }
   }
 }
 
@@ -1569,9 +1569,8 @@ export function deriveRoutineTasks(a: WizardAnswers): RoutineTaskDef[] {
     })
   }
 
-  // P1/P2: payroll handling follows the payroll cadence (biweekly rides the
-  // J3 every-N-weeks engine support; twice-a-month flattens to a monthly card
-  // with a note - the bucket model has no semi-monthly home).
+  // Weekly payroll follows its pay cadence. Monthly self-processed report downloads
+  // are close work; payroll we process retains the pay-date schedule.
   if (hasPayroll(a)) {
     const selfProcessed = a.payrollSelfProcessed === true
     const freq = a.payrollFrequency
@@ -1580,9 +1579,11 @@ export function deriveRoutineTasks(a: WizardAnswers): RoutineTaskDef[] {
         ? { bucket: 'weekly', order: 0, weekdays: [5], everyNWeeks: 1 }
         : freq === 'biweekly'
           ? { bucket: 'weekly', order: 0, weekdays: [5], everyNWeeks: 2 }
-          : freq === 'semi_monthly'
-            ? { bucket: 'monthly', order: 0, dayOfMonth: a.payrollPayDates?.[0] ?? tierDay }
-            : { bucket: 'monthly', order: 0, dayOfMonth: tierDay }
+          : selfProcessed
+            ? { bucket: 'monthly', order: 0, dayOfMonth: tierDay, followClose: true }
+            : freq === 'semi_monthly'
+              ? { bucket: 'monthly', order: 0, dayOfMonth: a.payrollPayDates?.[0] ?? tierDay }
+              : { bucket: 'monthly', order: 0, dayOfMonth: tierDay }
     push({
       key: 'payroll-handling',
       title: selfProcessed ? 'Download and enter payroll reports' : 'Payroll handling',
@@ -2342,14 +2343,16 @@ export const CHAPTERS: ChapterDef[] = [
           question: {
             id: 'cpa-details',
             title: 'Who is their CPA?',
-            help: 'Search first - an existing CPA links to the same record. Otherwise, enter a new name.',
+            help: 'Search existing CPAs first. Choose Add New CPA only when no record matches.',
             type: 'fields',
             required: true,
             contactPicker: {
               linkKey: 'cpaContactId',
               nameKey: 'cpaName',
               emailKey: 'cpaEmail',
-              placeholder: 'Search CPAs and contacts on file…',
+              placeholder: 'Search CPAs on file…',
+              mode: 'cpa',
+              createFirst: true,
             },
             fields: [
               { key: 'cpaName', label: 'CPA name or firm', kind: 'text', required: true, placeholder: 'Cascade Tax Group' },
@@ -2386,7 +2389,13 @@ export const CHAPTERS: ChapterDef[] = [
           { value: 'Walk-in', label: 'Walk-in or local' },
           { value: 'Other', label: 'Something else' },
         ],
-        ...key('referralSource'),
+        get: (a) => a.referralSource,
+        apply: (_a, v) => ({
+          referralSource: v as string,
+          referralWho: '',
+          referralContactId: null,
+          referralClientId: null,
+        }),
         // J1 (C7): the who-to-thank row notes when it links an existing record.
         summarize: withCustom('referral', (a) =>
           join(
@@ -2403,15 +2412,17 @@ export const CHAPTERS: ChapterDef[] = [
         id: 'referral-who',
         title: 'Who should we thank?',
         type: 'fields',
-        required: false,
+        required: true,
         when: (a) => a.referralSource === 'CPA referral' || a.referralSource === 'Existing client',
         contactPicker: {
           linkKey: 'referralContactId',
           clientLinkKey: 'referralClientId',
           nameKey: 'referralWho',
-          placeholder: 'Search clients and contacts…',
+          placeholder: 'Search the referral source…',
+          mode: 'referral',
+          createFirst: true,
         },
-        fields: [{ key: 'referralWho', label: 'Name (optional)', kind: 'text', placeholder: 'Cascade Tax Group' }],
+        fields: [{ key: 'referralWho', label: 'New CPA name', kind: 'text', required: true, placeholder: 'Cascade Tax Group' }],
         get: (a) => a.referralWho,
         apply: (_a, v) => v as Partial<WizardAnswers>,
         summarize: () => null, // folded into the referral row
@@ -2658,69 +2669,37 @@ export const CHAPTERS: ChapterDef[] = [
   {
     id: 'real-estate',
     label: 'Real estate',
-    // Always rendered (owner walkthrough: "Are you real estate specific?") -
-    // a no answer keeps it to a single question.
+    when: (a) => isRealEstateIndustry(a.industry),
     questions: [
       {
         id: 're-yes',
-        title: 'Are these books for real-estate properties?',
-        help: 'Rentals, commercial buildings, land. Property books get their own tracking and depreciation schedules.',
-        type: 'select',
+        title: 'Do you need to track income, expenses, and assets by property?',
+        help: 'Add each property, then choose the asset values we need to track. Land stays separate from depreciable assets.',
+        type: 'property-setup',
         required: true,
-        ...yesNo('isRealEstateClient', { yes: 'Yes, real estate', no: 'No' }),
-        summarize: (a) => boolWord(a.isRealEstateClient),
-      },
-      {
-        id: 're-count',
-        title: 'How many properties are we tracking?',
-        type: 'fields',
-        required: true,
-        when: isRealEstate,
-        fields: [{ key: 'propertyCount', label: 'Number of properties', kind: 'number', min: 1, max: 500, required: true, placeholder: '10' }],
-        get: (a) => a.propertyCount,
-        apply: (_a, v) => {
-          const raw = (v as Record<string, unknown>).propertyCount
-          const n = raw === '' || raw == null ? null : Number(raw)
-          return { propertyCount: Number.isFinite(n as number) ? (n as number) : null }
+        get: (a) => {
+          if (a.isRealEstateClient !== true) return a.isRealEstateClient
+          const properties = realEstatePropertiesFor(a)
+          return properties.length > 0 && properties.every((property) => property.name.trim() && property.propertyType)
+            ? true
+            : null
         },
-        summarize: (a) =>
-          isRealEstate(a) && a.propertyCount != null
-            ? `${a.propertyCount} ${a.propertyCount === 1 ? 'property' : 'properties'}`
-            : null,
-      },
-      {
-        id: 're-types',
-        title: 'What kind of properties?',
-        help: 'Each property is created at conversion with its type.',
-        type: 'multi',
-        optionOrder: 'alphabetical',
-        required: false,
-        // K3 (DB1): chips from property_types + add-new.
-        optionsFromList: 'property_types',
-        when: (a) => isRealEstate(a) && typeof a.propertyCount === 'number' && Number.isFinite(a.propertyCount) && a.propertyCount >= 1 && a.propertyCount <= 500,
-        options: Object.entries(PROPERTY_TYPE_LABELS).map(([value, label]) => ({ value, label })),
-        get: (a) => a.propertyTypes ?? [],
-        apply: (_a, v) => ({ propertyTypes: v as string[] }),
+        apply: (_a, v) => ({ isRealEstateClient: v === true || v === 'yes' }),
         summarize: (a) => {
-          if (!isRealEstate(a)) return null
-          const ts = a.propertyTypes ?? []
-          return ts.length > 0 ? ts.map((t) => PROPERTY_TYPE_LABELS[t] ?? t).join('\n') : null
-        },
-      },
-      {
-        id: 're-depreciation',
-        title: 'What do we track for depreciation?',
-        help: 'Land versus building versus improvements versus appliances and furniture. Each property gets a schedule with these buckets.',
-        type: 'multi',
-        required: false,
-        when: (a) => isRealEstate(a) && (a.propertyTypes?.length ?? 0) > 0,
-        options: Object.entries(DEPRECIATION_BUCKET_LABELS).map(([value, label]) => ({ value, label })),
-        get: (a) => a.depreciationTracking ?? [],
-        apply: (_a, v) => ({ depreciationTracking: v as string[] }),
-        summarize: (a) => {
-          if (!isRealEstate(a)) return null
-          const ds = a.depreciationTracking ?? []
-          return ds.length > 0 ? ds.map((d) => DEPRECIATION_BUCKET_LABELS[d] ?? d).join('\n') : null
+          if (a.isRealEstateClient == null) return null
+          if (a.isRealEstateClient === false) return 'No'
+          const properties = realEstatePropertiesFor(a)
+          if (properties.length === 0) return 'Yes · No properties added'
+          return [
+            'Yes',
+            ...properties.map((property) => {
+              const assets = PROPERTY_ASSET_OPTIONS
+                .filter((option) => property.assetBreakdown.includes(option.value))
+                .map((option) => option.label)
+                .join(', ')
+              return `${property.name} · ${propertyTypeLabel(property.propertyType)}${assets ? ` · ${assets}` : ''}`
+            }),
+          ].join('\n')
         },
       },
     ],
@@ -3006,11 +2985,11 @@ export const CHAPTERS: ChapterDef[] = [
           payrollFrequency: a.payrollFrequency,
           payrollPayWeekday: a.payrollPayWeekday ?? '',
           payrollPeriodStart1: a.payrollPeriods?.[0]?.startDay ?? '',
-          payrollPeriodEnd1: a.payrollPeriods?.[0]?.endDay ?? '',
-          payrollPayDate1: a.payrollPeriods?.[0]?.payDay ?? a.payrollPayDates?.[0] ?? '',
+          payrollPeriodEnd1: normalizePayrollMonthEnd(a.payrollPeriods?.[0]?.endDay) ?? '',
+          payrollPayDate1: normalizePayrollMonthEnd(a.payrollPeriods?.[0]?.payDay ?? a.payrollPayDates?.[0]) ?? '',
           payrollPeriodStart2: a.payrollPeriods?.[1]?.startDay ?? '',
-          payrollPeriodEnd2: a.payrollPeriods?.[1]?.endDay ?? '',
-          payrollPayDate2: a.payrollPeriods?.[1]?.payDay ?? a.payrollPayDates?.[1] ?? '',
+          payrollPeriodEnd2: normalizePayrollMonthEnd(a.payrollPeriods?.[1]?.endDay) ?? '',
+          payrollPayDate2: normalizePayrollMonthEnd(a.payrollPeriods?.[1]?.payDay ?? a.payrollPayDates?.[1]) ?? '',
         }),
         get: (a) => a.payrollPayWeekday ?? a.payrollPayDates,
         apply: (a, v) => {
@@ -3021,8 +3000,8 @@ export const CHAPTERS: ChapterDef[] = [
             const row = index + 1
             return {
               startDay: numOrNull(values[`payrollPeriodStart${row}`]),
-              endDay: numOrNull(values[`payrollPeriodEnd${row}`]),
-              payDay: numOrNull(values[`payrollPayDate${row}`]),
+              endDay: normalizePayrollMonthEnd(numOrNull(values[`payrollPeriodEnd${row}`])) ?? null,
+              payDay: normalizePayrollMonthEnd(numOrNull(values[`payrollPayDate${row}`])) ?? null,
             }
           }).filter((period) => period.startDay != null || period.endDay != null || period.payDay != null)
           return {
@@ -3086,46 +3065,6 @@ export const CHAPTERS: ChapterDef[] = [
     ],
   },
   {
-    // I3 (plan §1 screen 10, 00:49:44-00:50:28): after the money in/out
-    // chapter, the online-access checklist pulls the statement-proof accounts
-    // entered on the balance-sheet cards. Each checked account carries
-    // grantLoginAccess on its entry - conversion opens an expected vault
-    // slot per checked account (3B seeding, unchanged).
-    id: 'access',
-    label: 'Online access',
-    reviewOnly: true,
-    when: (a) => isBookkeeping(a) && statementAccountRefs(a).length > 0,
-    questions: [
-      {
-        id: 'online-access',
-        title: 'Which of these will we have online access to?',
-        help: 'Check every account we can log in to - each one opens a secure vault slot the client fills in their portal. Unchecked accounts go on the manual download list.',
-        type: 'checklist',
-        required: false,
-        dynamicOptions: (a) =>
-          statementAccountRefs(a).map((r) => ({
-            value: r.key,
-            // J1 (D2): the bank -> type -> last4 standard; legacy accounts
-            // without a last-4 keep the name + "Checking · Chase" sub.
-            label: accountLabel(r.item),
-            sub: normalizeLast4(r.item.last4) != null ? undefined : accountRefLabel(r.item),
-          })),
-        get: (a) =>
-          statementAccountRefs(a)
-            .filter((r) => r.item.grantLoginAccess === true)
-            .map((r) => r.key),
-        apply: (a, v) => applyOnlineAccess(a, v as string[]),
-        summarize: (a) => {
-          const refs = statementAccountRefs(a)
-          if (refs.length === 0) return null
-          const online = refs.filter((r) => r.item.grantLoginAccess === true)
-          if (online.length === 0) return `No online access selected - all manual`
-          return online.map((r) => `• ${accountLabel(r.item)}`).join('\n')
-        },
-      },
-    ],
-  },
-  {
     id: 'reporting',
     label: 'Reporting and payroll',
     when: isBookkeeping,
@@ -3143,7 +3082,10 @@ export const CHAPTERS: ChapterDef[] = [
           { value: 'semi_annual', label: 'Semi-annual' },
           { value: 'annual', label: 'Annual' },
         ],
-        ...key('bookkeepingFrequency'),
+        get: (a) => a.bookkeepingFrequency,
+        apply: (a, v) => withReboundCloseSchedule(a, {
+          bookkeepingFrequency: v as WizardAnswers['bookkeepingFrequency'],
+        }),
         summarize: withCustom('bk-frequency', (a) => FREQUENCY_LABELS[String(a.bookkeepingFrequency)] ?? null),
       },
       {
@@ -3160,7 +3102,7 @@ export const CHAPTERS: ChapterDef[] = [
           { value: 'other', label: 'Other', sub: 'Choose 1 to 365 days after the period ends' },
         ],
         get: (a) => closeDeadlineChoice(a),
-        apply: (_a, v) => ({
+        apply: (a, v) => withReboundCloseSchedule(a, {
           monthlyCloseTier: v === 'other' ? '15' : String(v),
           closeDeadlineChoice: v as '5' | '10' | '15' | 'other',
           closeDeadlineDaysAfterEnd: v === 'other' ? null : Number(v),
@@ -3175,7 +3117,7 @@ export const CHAPTERS: ChapterDef[] = [
             required: true,
             fields: [{ key: 'closeDeadlineDaysAfterEnd', label: 'Days after period end', kind: 'number', min: 1, max: 365, required: true, placeholder: '20' }],
             get: (a) => a.closeDeadlineDaysAfterEnd,
-            apply: (_a, v) => ({
+            apply: (a, v) => withReboundCloseSchedule(a, {
               closeDeadlineDaysAfterEnd: numOrNull((v as Record<string, unknown>).closeDeadlineDaysAfterEnd),
               closeDeadlineChoice: 'other',
               monthlyCloseTier: '15',
@@ -3636,9 +3578,7 @@ export const CHAPTERS: ChapterDef[] = [
         // "the notes there... Where's the note?" (was a bare "Notes on file").
         summarize: (a) => {
           const text = str(a.internalNotes)
-          if (!text) return null
-          const firstLine = text.split('\n')[0].trim()
-          return firstLine.length > 100 ? `${firstLine.slice(0, 100)}…` : firstLine
+          return text ? text.trim() : null
         },
       },
       {
@@ -3753,7 +3693,6 @@ export function visibleQuestions(chapter: ChapterDef, a: WizardAnswers): Questio
 }
 
 export const INTAKE_GROUP_CHILDREN: Record<string, readonly string[]> = {
-  're-yes': ['re-count', 're-types', 're-depreciation'],
   'tax-structure': ['llc-subclass'],
   referral: ['referral-who'],
   'payment-methods': ['merchants'],
@@ -3933,6 +3872,12 @@ export function answersFromIntake(row: IntakeRow): WizardAnswers {
   return {
     ...perType,
     ...form,
+    payrollPayDates: form.payrollPayDates?.map((day) => normalizePayrollMonthEnd(day) ?? null).filter((day): day is number => day != null),
+    payrollPeriods: form.payrollPeriods?.map((period) => ({
+      ...period,
+      endDay: normalizePayrollMonthEnd(period.endDay) ?? null,
+      payDay: normalizePayrollMonthEnd(period.payDay) ?? null,
+    })),
     legalName: row.legalName,
     dbaName: row.dbaName,
     taxStructure: row.taxStructure,

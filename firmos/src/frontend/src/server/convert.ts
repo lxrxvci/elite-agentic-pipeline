@@ -46,7 +46,7 @@ import {
   ROUTINE_BUCKET_LABELS,
   type RoutineSchedule,
 } from "@/shared/lib/routine-schedule";
-import { DEPRECIATION_FIELDS, type DepreciationBreakdown } from "@/shared/lib/proforma";
+import { isRealEstateIndustry, propertyDepreciationPlan, realEstatePropertiesFor } from "@/shared/lib/real-estate";
 import {
   DEFAULT_RECURRING_RULES,
   BUSINESS_INCOME_TO_PERSONAL_REVIEW_TITLE,
@@ -218,21 +218,24 @@ interface DefaultRuleSpec {
   key: string;
   title: string;
   assignee: "manager" | "bookkeeper";
-  dayOfMonth: number;
+  dayOfMonth: number | null;
+  daysAfterPeriodEnd?: number | null;
 }
 
 /**
  * The four defaults (§19) from the shared canonical list; the tier day is
  * the close-work due day on monthly clients. B21: the intake wizard renders
  * these as a pre-selected checklist; keys in form_data.excludedDefaultRules
- * are unselected there and skipped here.
+ * are unselected there and skipped here. Offsets beyond a month retain their
+ * calendar-day meaning rather than becoming an impossible day of month.
  */
 function defaultRuleSpecs(tierDay: number, excludedKeys: ReadonlySet<string> = new Set()): DefaultRuleSpec[] {
   return DEFAULT_RECURRING_RULES.filter((r) => !excludedKeys.has(r.key)).map((r) => ({
     key: r.key,
     title: r.title,
     assignee: r.assignee,
-    dayOfMonth: r.dueDay === "tier" ? tierDay : r.dueDay,
+    dayOfMonth: r.dueDay === "tier" && tierDay > 31 ? null : r.dueDay === "tier" ? tierDay : r.dueDay,
+    daysAfterPeriodEnd: r.dueDay === "tier" && tierDay > 31 ? tierDay : null,
   }));
 }
 
@@ -294,6 +297,7 @@ export async function insertCustomRules(
         schedule_type: rule.scheduleType,
         days_of_week: rule.daysOfWeek ?? null,
         day_of_month: rule.dayOfMonth ?? null,
+        days_after_period_end: rule.daysAfterPeriodEnd ?? null,
         weekday: rule.weekday ?? null,
         week_of_month: rule.weekOfMonth ?? null,
         anchor_month: rule.anchorMonth ?? null,
@@ -312,6 +316,7 @@ export async function insertCustomRules(
         scheduleType: rule.scheduleType,
         daysOfWeek: rule.daysOfWeek ?? null,
         dayOfMonth: rule.dayOfMonth ?? null,
+        daysAfterPeriodEnd: rule.daysAfterPeriodEnd ?? null,
         weekday: rule.weekday ?? null,
         weekOfMonth: rule.weekOfMonth ?? null,
         anchorMonth: rule.anchorMonth ?? null,
@@ -424,6 +429,7 @@ async function seedFromRoutineSchedule(
         schedule_type: seed.scheduleType,
         days_of_week: seed.daysOfWeek,
         day_of_month: seed.dayOfMonth,
+        days_after_period_end: seed.daysAfterPeriodEnd ?? null,
         weekday: seed.weekday,
         week_of_month: seed.weekOfMonth,
         anchor_month: seed.anchorMonth,
@@ -442,6 +448,7 @@ async function seedFromRoutineSchedule(
         scheduleType: seed.scheduleType,
         daysOfWeek: seed.daysOfWeek,
         dayOfMonth: seed.dayOfMonth,
+        daysAfterPeriodEnd: seed.daysAfterPeriodEnd ?? null,
         weekday: seed.weekday,
         weekOfMonth: seed.weekOfMonth,
         anchorMonth: seed.anchorMonth,
@@ -630,13 +637,15 @@ export async function convertIntakeToClient(
         include1099Collection: form.include1099Collection ?? false,
         include1099FullManagement: form.include1099FullManagement ?? false,
         includeMerchantReconciliation: form.includeMerchantReconciliation ?? false,
-        qboClassNames: form.qboClassNames ?? null,
+        qboClassNames: form.isRealEstateClient === true && isRealEstateIndustry(form.industry)
+          ? realEstatePropertiesFor(form).map((property) => property.name.trim()).filter(Boolean)
+          : form.qboClassNames ?? null,
         qboLocationNames: form.qboLocationNames ?? null,
         // QBO pass-through facts (§15): captured in the wizard, priced into
         // the quote, and kept on the client record for the Overview.
         qboUserCount: form.qboUserCount ?? null,
         qboSubscriptionTier: form.qboSubscriptionTier ?? null,
-        isRealEstateClient: form.isRealEstateClient === true,
+        isRealEstateClient: form.isRealEstateClient === true && isRealEstateIndustry(form.industry),
         // E11: the payroll answer gates payroll/W-2 year-end checklist items.
         // I2 (00:48:07-00:49:44): a corporate structure (S Corp, C Corp, or
         // LLC taxed as one) legally requires an officer on payroll, so the
@@ -1134,32 +1143,17 @@ export async function convertIntakeToClient(
       userId,
     );
 
-    // 5b. Real-estate properties (owner walkthrough: "Are you real estate
-    //     specific? Do you have like 10 properties?"). The intake carries a
-    //     count, the property types, and the depreciation buckets to track;
-    //     conversion creates exactly `count` rows, cycling the chosen types
-    //     across them, and seeds each row's depreciation breakdown with the
-    //     toggled buckets as unknown-value entries (§20 known-flag shape).
-    //     One-shot by construction: the row lock above plus the
-    //     already-converted check mean this block can never run twice for
-    //     the same intake.
     let propertiesCreated = 0;
-    if (form.isRealEstateClient === true) {
-      const count = Math.max(0, Math.floor(Number(form.propertyCount ?? 0) || 0));
-      const types = (form.propertyTypes ?? []).filter((t) => typeof t === "string" && t.trim() !== "");
-      const tracked = (form.depreciationTracking ?? []).filter((k): k is string =>
-        (DEPRECIATION_FIELDS as readonly string[]).includes(k),
-      );
-      const depreciation: DepreciationBreakdown | null =
-        tracked.length > 0
-          ? Object.fromEntries(tracked.map((k) => [k, { value: null, known: false }]))
-          : null;
-      for (let i = 0; i < count; i++) {
+    if (form.isRealEstateClient === true && isRealEstateIndustry(form.industry)) {
+      const propertyPlans = realEstatePropertiesFor(form);
+      for (const [index, property] of propertyPlans.entries()) {
+        const plan = propertyDepreciationPlan(property);
         await tx.insert(properties).values({
           clientId,
-          name: `Property ${i + 1}`,
-          propertyType: types.length > 0 ? types[i % types.length] : null,
-          depreciation,
+          name: property.name.trim() || `Property ${index + 1}`,
+          propertyType: property.propertyType || null,
+          depreciation: plan.depreciation,
+          trackDepreciation: plan.trackDepreciation,
         });
         propertiesCreated += 1;
       }
@@ -1206,6 +1200,7 @@ export async function convertIntakeToClient(
           {
             schedule_type: schedule.scheduleType,
             day_of_month: spec.dayOfMonth,
+            days_after_period_end: spec.daysAfterPeriodEnd ?? null,
             anchor_month: schedule.anchorMonth,
             next_run: intake.bookkeepingStartDate ?? formatLocalDate(today),
           },
@@ -1224,6 +1219,7 @@ export async function convertIntakeToClient(
               : null,
           scheduleType: schedule.scheduleType,
           dayOfMonth: spec.dayOfMonth,
+          daysAfterPeriodEnd: spec.daysAfterPeriodEnd ?? null,
           anchorMonth: schedule.anchorMonth,
           nextRun,
           assigneeId: spec.assignee === "manager" ? managerId : bookkeeperId,

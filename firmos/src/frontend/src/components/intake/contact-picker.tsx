@@ -28,7 +28,7 @@ export function ContactPicker({
 }: {
   search: (query: string) => Promise<ContactLookupResults | null>
   onPick: (hit: ContactPickerHit) => void
-  onCreateNew?: (name: string) => void
+  onCreateNew?: (name: string) => void | Promise<void>
   createLabel?: (name: string) => string
   placeholder?: string
   ariaLabel?: string
@@ -108,7 +108,7 @@ export function ContactPicker({
       }}
       onAdd={onCreateNew ? async (name) => onCreateNew(name) : undefined}
       addLabel={createLabel}
-      addWhenEmpty={false}
+      addWhenEmpty={true}
       loading={busy}
       placeholder={placeholder}
       emptyMessage="No existing records match."

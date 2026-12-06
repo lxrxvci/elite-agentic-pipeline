@@ -19,6 +19,7 @@ function Harness({ q, initial, onAdvance = () => {} }: {
         onApply={(patch) => setAnswers((current) => ({ ...current, ...patch }))}
         onAdvance={onAdvance}
         onPickOption={(value) => setAnswers((current) => ({ ...current, ...q.apply(current, value) }))}
+        contactSearch={async () => ({ contacts: [], clients: [] })}
       />
       <output data-testid="answers">{JSON.stringify(answers)}</output>
     </>
@@ -26,7 +27,7 @@ function Harness({ q, initial, onAdvance = () => {} }: {
 }
 
 describe('inline intake follow-ups', () => {
-  it('collects and validates CPA details on the qualifying question, without another slide', () => {
+  it('collects and validates CPA details on the qualifying question, without another slide', async () => {
     const onAdvance = vi.fn()
     render(<Harness q={findQuestion('entity', 'has-cpa')!} initial={{}} onAdvance={onAdvance} />)
     expect(screen.queryByLabelText('CPA name or firm')).toBeNull()
@@ -35,10 +36,14 @@ describe('inline intake follow-ups', () => {
     fireEvent.click(screen.getByTestId('continue'))
     expect(onAdvance).not.toHaveBeenCalled()
     expect(screen.getByRole('alert')).toHaveTextContent('CPA name or firm is required')
-    fireEvent.change(screen.getByLabelText('CPA name or firm'), { target: { value: 'Cascade Tax Group' } })
+    fireEvent.click(screen.getByRole('combobox', { name: 'Search CPAs on file…' }))
+    fireEvent.click(screen.getByTestId('contact-picker-add-toggle'))
+    fireEvent.change(screen.getByTestId('contact-picker-add-input'), { target: { value: 'Cascade Tax Group' } })
+    fireEvent.click(screen.getByTestId('contact-picker-add-submit'))
+    expect(await screen.findByLabelText('CPA name or firm')).toHaveValue('Cascade Tax Group')
     fireEvent.change(screen.getByLabelText('CPA email'), { target: { value: 'team@cascadetax.example' } })
     fireEvent.click(screen.getByTestId('continue'))
-    expect(onAdvance).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(onAdvance).toHaveBeenCalledTimes(1))
     expect(JSON.parse(screen.getByTestId('answers').textContent!)).toMatchObject({
       hasCpa: true,
       cpaName: 'Cascade Tax Group',
@@ -71,61 +76,57 @@ describe('inline intake follow-ups', () => {
     })
   })
 
-  it('reveals property setup progressively on one card with one navigation row', () => {
+  it('adds named properties with individual asset breakdowns on one card', () => {
     const onAdvance = vi.fn()
-    render(<Harness q={findQuestion('real-estate', 're-yes')!} initial={{}} onAdvance={onAdvance} />)
-    expect(screen.getByTestId('property-intake-card')).toBeInTheDocument()
+    render(<Harness q={findQuestion('real-estate', 're-yes')!} initial={{ industry: 'Real Estate' }} onAdvance={onAdvance} />)
+    expect(screen.getByTestId('property-setup')).toBeInTheDocument()
     expect(screen.getAllByTestId('continue')).toHaveLength(1)
-    expect(screen.queryByTestId('inline-followup-re-count')).toBeNull()
+    expect(screen.queryByTestId('property-list')).toBeNull()
 
-    fireEvent.click(screen.getByRole('option', { name: 'Yes, real estate' }))
-    expect(screen.getByTestId('inline-followup-re-count')).toBeInTheDocument()
-    expect(screen.queryByTestId('inline-followup-re-types')).toBeNull()
+    fireEvent.change(screen.getByTestId('property-tracking'), { target: { value: 'yes' } })
     fireEvent.click(screen.getByTestId('continue'))
     expect(onAdvance).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert')).toHaveTextContent('Number of properties')
+    expect(screen.getByRole('alert')).toHaveTextContent('Add at least one property')
 
-    fireEvent.change(screen.getByLabelText('Number of properties'), { target: { value: '2' } })
-    expect(screen.getByTestId('inline-followup-re-types')).toBeInTheDocument()
-    expect(screen.queryByTestId('inline-followup-re-depreciation')).toBeNull()
-    const propertyType = findQuestion('real-estate', 're-types')!.options![0]
-    fireEvent.click(screen.getByRole('combobox', { name: 'Choices' }))
-    fireEvent.click(screen.getByRole('option', { name: propertyType.label }))
-    expect(screen.getByTestId('inline-followup-re-depreciation')).toBeInTheDocument()
-    expect(screen.getAllByTestId('continue')).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('add-property'))
+    fireEvent.click(screen.getByTestId('property-type-0-input'))
+    fireEvent.click(screen.getByRole('option', { name: 'Multi-family' }))
+    expect(screen.getByTestId('property-name-0')).toHaveValue('Multi-family 1')
+    fireEvent.click(screen.getByLabelText('Appliances for Multi-family 1'))
+    fireEvent.click(screen.getByLabelText('Depreciation for Multi-family 1'))
+
+    fireEvent.click(screen.getByTestId('add-property'))
+    fireEvent.click(screen.getByTestId('property-type-1-input'))
+    fireEvent.click(screen.getByRole('option', { name: 'Multi-family' }))
+    expect(screen.getByTestId('property-name-1')).toHaveValue('Multi-family 2')
+    fireEvent.change(screen.getByTestId('property-name-1'), { target: { value: 'Lake House' } })
 
     fireEvent.click(screen.getByTestId('continue'))
     expect(onAdvance).toHaveBeenCalledTimes(1)
-    expect(JSON.parse(screen.getByTestId('answers').textContent!)).toMatchObject({
-      isRealEstateClient: true,
-      propertyCount: 2,
-      propertyTypes: [propertyType.value],
-    })
-    const cards = flattenScreens(JSON.parse(screen.getByTestId('answers').textContent!))
-    const at = cards.findIndex((card) => card.kind === 'question' && card.questionId === 're-yes')
+    const saved = JSON.parse(screen.getByTestId('answers').textContent!)
+    expect(saved.realEstateProperties.map((property: { name: string }) => property.name)).toEqual(['Multi-family 1', 'Lake House'])
+    expect(saved.realEstateProperties[0].assetBreakdown).toEqual(['appliances', 'depreciation'])
+    expect(saved.qboClassNames).toEqual(['Multi-family 1', 'Lake House'])
+    const cards = flattenScreens(saved)
     expect(cards.filter((card) => card.kind === 'question' && card.chapterId === 'real-estate')).toEqual([
       { kind: 'question', chapterId: 'real-estate', questionId: 're-yes' },
     ])
-    expect(cards[at - 1]).toMatchObject({ questionId: 'equity-setup' })
-    expect(cards[at + 1]).toMatchObject({ questionId: 'payment-methods' })
   })
 
-  it('hides property follow-ups on No without deleting their saved answers', () => {
+  it('migrates legacy property answers and hides them on No without deleting them', () => {
     const initial = {
+      industry: 'Real Estate',
       isRealEstateClient: true,
       propertyCount: 2,
-      propertyTypes: ['land'],
-      depreciationTracking: ['land'],
+      propertyTypes: ['multi_family', 'single_family'],
+      depreciationTracking: ['land_value'],
     }
     render(<Harness q={findQuestion('real-estate', 're-yes')!} initial={initial} />)
-    expect(screen.getByLabelText('Number of properties')).toHaveValue(2)
-    expect(screen.getByTestId('inline-followup-re-types')).toBeInTheDocument()
-    expect(screen.getByTestId('inline-followup-re-depreciation')).toBeInTheDocument()
+    expect(screen.getByTestId('property-name-0')).toHaveValue('Multi-family 1')
+    expect(screen.getByTestId('property-name-1')).toHaveValue('Single-family 1')
 
-    fireEvent.click(screen.getByRole('option', { name: 'No' }))
-    expect(screen.queryByTestId('inline-followup-re-count')).toBeNull()
-    expect(screen.queryByTestId('inline-followup-re-types')).toBeNull()
-    expect(screen.queryByTestId('inline-followup-re-depreciation')).toBeNull()
+    fireEvent.change(screen.getByTestId('property-tracking'), { target: { value: 'no' } })
+    expect(screen.queryByTestId('property-list')).toBeNull()
     expect(JSON.parse(screen.getByTestId('answers').textContent!)).toMatchObject({ ...initial, isRealEstateClient: false })
   })
 })

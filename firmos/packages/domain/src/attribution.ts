@@ -10,6 +10,7 @@
  * (HANDOFF §30 convention 1). Duck-typed inputs only - no DB, no ORM.
  */
 
+import { workPeriodForOccurrence } from "./recurring.ts";
 import {
   addDays,
   addMonths,
@@ -221,10 +222,16 @@ export interface RuleSource {
   name?: string | null;
   title?: string | null;
   schedule_type?: string | null;
+  days_after_period_end?: number | null;
 }
 
 /** attribution.py:264 - wrapper for a recurring rule. */
 export function workPeriodForRule(rule: RuleSource, due: LocalDate): Month {
+  const offsetPeriod = workPeriodForOccurrence({
+    schedule_type: rule.schedule_type ?? "",
+    days_after_period_end: rule.days_after_period_end,
+  }, due);
+  if (offsetPeriod) return offsetPeriod;
   return workPeriodForTask(due, {
     name: rule.title ?? rule.name,
     scheduleType: rule.schedule_type,

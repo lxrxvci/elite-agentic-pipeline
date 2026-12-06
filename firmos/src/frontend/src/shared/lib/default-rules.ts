@@ -13,7 +13,7 @@ export interface DefaultRuleDefinition {
   title: string;
   /** Which seat the rule belongs to (manager | bookkeeper). */
   assignee: "manager" | "bookkeeper";
-  /** Close-work rules land on the close tier day; client-touch rules on the 25th. */
+  /** Current defaults all follow the close target; 25 remains for legacy definitions. */
   dueDay: "tier" | 25;
   /** Checklist help text in the intake wizard. */
   help: string;
@@ -38,7 +38,7 @@ export const DEFAULT_RECURRING_RULES: readonly DefaultRuleDefinition[] = [
     key: "client_questions",
     title: "Client Questions",
     assignee: "manager",
-    dueDay: 25,
+    dueDay: "tier",
     help: "Open questions gathered and sent to the client",
   },
   {

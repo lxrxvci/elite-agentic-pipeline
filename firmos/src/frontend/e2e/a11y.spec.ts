@@ -193,7 +193,11 @@ test('intake wizard J1 surfaces (contact picker, account mini-form, provider dro
   await expect(page.getByTestId('contact-picker-input')).toBeVisible()
   await settle()
   await expectAccessible(page, 'wizard - CPA picker card')
-  await page.getByLabel('CPA name or firm').fill('Cascade Tax Group')
+  await page.getByTestId('contact-picker-input').click()
+  await page.getByTestId('contact-picker-add-toggle').click()
+  await page.getByTestId('contact-picker-add-input').fill('Cascade Tax Group')
+  await page.getByTestId('contact-picker-add-submit').click()
+  await expect(page.getByLabel('CPA name or firm')).toHaveValue('Cascade Tax Group')
   await page.getByTestId('continue').click()
   await expect(question).toHaveAttribute('data-question', 'referral')
 
@@ -277,9 +281,6 @@ test('intake wizard J1 surfaces (contact picker, account mini-form, provider dro
   await page.getByTestId('continue').click()
   await expect(question).toHaveAttribute('data-question', 'equity-setup')
   await page.getByTestId('option-grouped').click()
-  await page.getByTestId('continue').click()
-  await expect(question).toHaveAttribute('data-question', 're-yes')
-  await page.getByTestId('option-no').click()
   await page.getByTestId('continue').click()
   await expect(question).toHaveAttribute('data-question', 'payment-methods')
   await page.getByTestId('continue').click() // skip payment methods

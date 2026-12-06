@@ -92,25 +92,35 @@ test('intake: wizard -> final estimate -> submit -> convert -> workstation work'
   await page.getByLabel('Receives the monthly reports').check()
   await page.getByTestId('add-another').click()
   await advance(page, 'contacts')
-  // Contacts: the owner prefill copies name/email/phone into the draft.
+  // Contacts: creation starts from the pinned action; owner prefill still works.
+  await page.getByTestId('contact-picker-input').click()
+  await page.getByTestId('contact-picker-add-toggle').click()
+  await page.getByTestId('contact-picker-add-input').fill('Wren Okafor')
+  await page.getByTestId('contact-picker-add-submit').click()
   await page.getByTestId('prefill-0').click()
   await expect(page.getByLabel('First name')).toHaveValue('Wren')
   await expect(page.getByLabel('Phone')).toHaveValue('(503) 555-0182')
   await page.getByTestId('add-another').click()
   await advance(page, 'has-cpa')
 
-  // ── The CPA is its own card: yes -> name + email ──
+  // CPA: search first, then create through the pinned Add New CPA action.
   await page.getByTestId('option-yes').click()
   await expectQuestion(page, 'has-cpa')
   await expect(page.getByTestId('inline-followup-cpa-details')).toBeVisible()
-  await page.getByLabel('CPA name or firm').fill('Cascade Tax Group')
+  await page.getByTestId('contact-picker-input').click()
+  await page.getByTestId('contact-picker-add-toggle').click()
+  await page.getByTestId('contact-picker-add-input').fill('Cascade Tax Group')
+  await page.getByTestId('contact-picker-add-submit').click()
+  await expect(page.getByLabel('CPA name or firm')).toHaveValue('Cascade Tax Group')
   await page.getByLabel('CPA email').fill('team@cascadetax.example')
   await advance(page, 'referral')
-  // A CPA referral reveals who to thank on the same card.
+  // CPA referrals select a canonical CPA rather than entering free text.
   await page.getByTestId('question-referral-input').click()
   await page.getByTestId('option-CPA referral').click()
   await expect(page.getByTestId('inline-followup-referral-who')).toBeVisible()
-  await page.getByLabel('Name (optional)').fill('Cascade Tax Group')
+  await page.getByTestId('contact-picker-input').fill('Cascade')
+  await page.locator('[data-testid^="contact-picker-option-contact-"]').filter({ hasText: 'Cascade Tax Group' }).first().click()
+  await expect(page.getByTestId('picker-linked-badge')).toBeVisible()
   await advance(page, 'engagement')
 
   // ── Engagement type; N1 (00:12:50): services + QBO scope moved to the END ──
@@ -175,10 +185,9 @@ test('intake: wizard -> final estimate -> submit -> convert -> workstation work'
   await page.getByTestId('grant-access-0').check()
   // L5 (J3): the equity setup card follows the loans card - grouped setup.
   await advance(page, 'equity-setup')
-  await pick(page, 'option-grouped', 're-yes')
+  await pick(page, 'option-grouped', 'payment-methods')
 
-  // ── Real estate: not a real-estate client (detail questions stay hidden) ──
-  await pick(page, 'option-no', 'payment-methods')
+  // Non-real-estate industries never see the property chapter.
 
   // ── Income and expenses: checks only (merchant questions stay hidden), no payroll ──
   await page.getByTestId('multi-input').click()
@@ -230,7 +239,10 @@ test('intake: wizard -> final estimate -> submit -> convert -> workstation work'
   await page.getByRole('option', { name: 'Vendor portal', exact: true }).click()
   await page.getByLabel('Payment portal URL (optional)').fill('https://vendor.example.com/login')
   await advance(page, 'ten99-services')
-  await pick(page, 'option-no', 'reports')
+  await page.getByTestId('question-ten99-services-input').click()
+  await page.getByTestId('option-1099_collection').click()
+  await page.getByLabel('Estimated filings (optional)').fill('5')
+  await advance(page, 'reports')
   await advance(page, 'preliminary-reports') // skip special reports
   // R6: the preliminary-reports toggle; R7: no retroactive question anymore.
   // N1 (00:12:50): the answers have qualified the scope - services + the QBO
@@ -244,7 +256,7 @@ test('intake: wizard -> final estimate -> submit -> convert -> workstation work'
   await expect(page.getByTestId('standard-account_reconciliations')).toHaveAttribute('data-checked', 'true')
   await expect(page.getByTestId('standard-reporting')).toHaveAttribute('data-checked', 'true')
   await expect(page.getByTestId('later-badge-record_bills')).toHaveText('Added from your answers')
-  await expect(page.getByTestId('later-badge-1099_collection')).toHaveCount(0)
+  await expect(page.getByTestId('later-badge-1099_collection')).toHaveText('Added from your answers')
   await page.getByTestId('addon-invoicing').click()
   // K6 (D3): custom recurring work enters on the services screen now.
   await page.getByTestId('custom-work-open').click()
@@ -326,10 +338,30 @@ test('intake: wizard -> final estimate -> submit -> convert -> workstation work'
   // D5: the financed vehicle's linked loan renders in the loans group.
   await expect(reviewAccounts).toContainText('2022 Ford Transit (vehicle loan)')
   // Source-account flags render as a vertical access list, not a count.
-  const accessReview = page.getByTestId('review-section-access')
+  const accessReview = page.getByTestId('online-access-summary')
   await expect(accessReview.getByRole('listitem').filter({ hasText: 'Chase Checking · 4411' })).toBeVisible()
   await expect(accessReview.getByRole('listitem').filter({ hasText: 'E2E First Tech Credit card · 1005' })).toBeVisible()
   await expect(accessReview.getByRole('listitem').filter({ hasText: '2022 Ford Transit (vehicle loan)' })).toBeVisible()
+
+  await expect(page.getByTestId('estimated-filings')).toContainText('Estimated 1099 filings: 5')
+  await page.getByTestId('edit-estimated-filings').click()
+  await page.getByTestId('estimated-filings-input').fill('7')
+  await page.getByTestId('save-estimated-filings').click()
+  await expect(page.getByTestId('estimated-filings')).toContainText('Estimated 1099 filings: 7')
+  await page.getByTestId('breakdown-toggle-account_reconciliations').click()
+  await page.getByTestId('factor-toggle-Chase Checking · 4411').click()
+  await expect(page.getByTestId('estimate-math-account_reconciliations')).toContainText('1 account × $25 = $25/mo', { timeout: 15_000 })
+  const retroComponents = page.locator('[data-testid^="retro-components-"]').first()
+  await expect(retroComponents).toBeVisible({ timeout: 15_000 })
+  await expect(retroComponents).toContainText('Bank Feed Management')
+  await expect(retroComponents).not.toContainText('1099 Collection')
+  await page.screenshot({ path: 'test-results/december/review-desktop.png', fullPage: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => page.getByTestId('review-screen').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await page.screenshot({ path: 'test-results/december/review-mobile.png', fullPage: true })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.getByTestId('factor-toggle-Chase Checking · 4411').click()
+  await expect(page.getByTestId('estimate-math-account_reconciliations')).toContainText('2 accounts × $25 = $50/mo', { timeout: 15_000 })
   // The CPA card answer shows on the review screen.
   await expect(page.getByText('Yes · Cascade Tax Group · linked to the existing record')).toBeVisible()
   // I2: the LLC subclass folds into the tax-structure row.
@@ -362,7 +394,9 @@ test('intake: wizard -> final estimate -> submit -> convert -> workstation work'
   await expect(page.getByTestId('estimate-math-account_reconciliations')).toHaveText(
     '2 accounts × $25 = $50/mo',
   )
-  await page.getByTestId('breakdown-toggle-account_reconciliations').click()
+  if (!(await page.getByTestId('breakdown-account_reconciliations').isVisible().catch(() => false))) {
+    await page.getByTestId('breakdown-toggle-account_reconciliations').click()
+  }
   await expect(page.getByTestId('breakdown-account_reconciliations')).toContainText(
     'Chase Checking · 4411',
   )
@@ -487,8 +521,7 @@ test('intake: consulting engagement + custom "Other" answers reach review and co
   // Consulting: balance sheet, income, and reporting chapters disappear.
   // N1: services + the QBO scope block moved to the end of the flow.
   await pick(page, 'option-consulting', 'existing-client')
-  await pick(page, 'option-no', 're-yes') // consulting: no books-start screen
-  await pick(page, 'option-no', 'services') // not real estate
+  await pick(page, 'option-no', 'services') // no books-start or non-real-estate chapter
   // The standards are pre-selected; no live-estimate rail remains.
   await expect(page.getByTestId('standard-reporting')).toHaveAttribute('data-checked', 'true')
   await expect(page.getByTestId('quote-hidden')).toHaveCount(0)
@@ -577,8 +610,7 @@ test('intake: S Corp auto-flags payroll - locked in, provider required, add-on p
   await advance(page, 'loans')
   // L5 (J3): the equity setup card follows the loans card - grouped setup.
   await advance(page, 'equity-setup')
-  await pick(page, 'option-grouped', 're-yes')
-  await pick(page, 'option-no', 'payment-methods')
+  await pick(page, 'option-grouped', 'payment-methods')
   await page.getByTestId('multi-input').click()
   await page.getByTestId('chip-check').click()
   await advance(page, 'deposits-non-business') // A41: the money-behavior cards first

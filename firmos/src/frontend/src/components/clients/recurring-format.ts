@@ -11,6 +11,7 @@ export interface ScheduleSummaryShape {
   scheduleType: string
   daysOfWeek: number[]
   dayOfMonth: number | null
+  daysAfterPeriodEnd?: number | null
   weekday: number | null
   weekOfMonth: number | null
   anchorMonth: number | null
@@ -60,6 +61,9 @@ function dayPart(rule: ScheduleSummaryShape): string | null {
 }
 
 export function scheduleSummary(rule: ScheduleSummaryShape): string {
+  if (rule.daysAfterPeriodEnd != null) {
+    return `${rule.daysAfterPeriodEnd} days after period end · ${cadenceLabel(rule.scheduleType)}`
+  }
   switch (rule.scheduleType) {
     case 'daily':
       return 'Every day'

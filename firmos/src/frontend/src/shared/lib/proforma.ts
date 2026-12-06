@@ -10,6 +10,8 @@ export const DEPRECIATION_FIELDS = [
   'land_value',
   'building_value',
   'improvements',
+  'appliances',
+  'furniture',
   'furniture_fixtures',
   'other',
 ] as const

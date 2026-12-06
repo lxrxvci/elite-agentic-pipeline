@@ -31,21 +31,22 @@ describe('payroll period schedules', () => {
       payrollPeriods: [{ startDay: 1, endDay: 14, payDay: 15 }, { startDay: 15, endDay: 31, payDay: 31 }],
     })
     expect(fields.payrollPayDate1).toBe(15)
-    expect(fields.payrollPayDate2).toBe(31)
+    expect(fields.payrollPayDate2).toBe(0)
     expect(q.fields?.find((field) => field.key === 'payrollPayDate2')).toMatchObject({ kind: 'select', label: 'Second pay date (optional)' })
-    expect(q.fields?.find((field) => field.key === 'payrollPayDate1')?.options).toHaveLength(32)
+    expect(q.fields?.find((field) => field.key === 'payrollPayDate1')?.options).toHaveLength(29)
     expect(q.fields?.find((field) => field.key === 'payrollPeriodStart1')?.options).toHaveLength(31)
     expect(q.fields?.find((field) => field.key === 'payrollPeriodEnd1')?.options?.at(-1)).toEqual({ value: '0', label: 'End of month' })
     expect(q.fields?.find((field) => field.key === 'payrollPeriodStart2')?.visibleIf?.(fields)).toBe(true)
-    expect(q.apply({ payrollFrequency: 'semi_monthly' }, fields)).toEqual({
+    const applied = q.apply({ payrollFrequency: 'semi_monthly' }, fields)
+    expect(applied).toEqual({
       payrollPayWeekday: null,
-      payrollPayDates: [15, 31],
+      payrollPayDates: [15, 0],
       payrollPeriods: [
         { startDay: 1, endDay: 14, payDay: 15 },
-        { startDay: 15, endDay: 31, payDay: 31 },
+        { startDay: 15, endDay: 0, payDay: 0 },
       ],
     })
-    expect(q.summarize({ payrollFrequency: 'semi_monthly', payrollPayDates: [15, 31] })).toBe('Pays on days 15 and 31')
+    expect(q.summarize({ payrollFrequency: 'semi_monthly', ...applied })).toContain('end of the month')
   })
 
   it('drops the second row for monthly payroll and leaves service choices untouched', () => {

@@ -76,6 +76,9 @@ describe.skipIf(!reachable)('canonical intake contacts', () => {
     const [referrer] = await db.select().from(intakeContactLinks).where(and(eq(intakeContactLinks.intakeId, intake.id), eq(intakeContactLinks.role, 'referral')))
     expect(referrer.contactId).not.toBe(cpa.id)
     expect(contactDisplayName(cpa)).toBe('Shared Tax CPA')
+    const { searchContactsAndClients } = await import('@/server/contact-lookup')
+    expect((await searchContactsAndClients('Referring CPA', undefined, 'cpa')).contacts[0]?.id).toBe(referrer.contactId)
+    expect((await searchContactsAndClients('Shared Tax CPA', undefined, 'cpa')).contacts[0]?.id).toBe(cpa.id)
 
     await updateIntake(intake.id, {})
     await submitIntakeForReview(intake.id)
@@ -89,5 +92,23 @@ describe.skipIf(!reachable)('canonical intake contacts', () => {
     expect(cpaLinks[0].contactId).toBe(cpa.id)
     const [stored] = await db.select().from(clientIntakes).where(eq(clientIntakes.id, intake.id))
     expect(stored.clientId).toBe(client.id)
+  })
+
+  it('keeps a linked client referral as a client ID without creating a person', async () => {
+    const [existingClient] = await db.select().from(clients).orderBy(clients.id).limit(1)
+    const name = existingClient.dbaName ?? existingClient.legalName
+    const intake = await createIntake({
+      legalName: 'Client Referral Identity Test Co',
+      formData: {
+        referralSource: 'Existing client',
+        referralWho: name,
+        referralClientId: existingClient.id,
+      },
+    })
+    const ids = await syncIntakeContacts(intake.id)
+    expect(ids.referralContactId).toBeNull()
+    expect(await db.select().from(contacts).where(eq(contacts.entityName, name))).toEqual([])
+    const saved = await getIntake(intake.id)
+    expect((saved.formData as import('@/server/intake').IntakeFormData).referralClientId).toBe(existingClient.id)
   })
 })

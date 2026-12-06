@@ -438,6 +438,16 @@ export interface QuoteTotals extends EffectiveMonthlyTotals {
   effectiveMonthly: number;
 }
 
+export interface RetroactiveQuoteComponent {
+  serviceKey: string;
+  productName: string;
+  bucket: PricingBucket;
+  quantity: number;
+  unitPrice: number | null;
+  cycleNet: number;
+  monthlyRate: number;
+}
+
 export interface Quote {
   billingCycle: number;
   lines: QuoteLine[];
@@ -464,6 +474,8 @@ export interface Quote {
     /** K6 (D6): the applied bulk-discount percent; null when none. */
     discountPercent: number | null;
     total: number;
+    /** Service-rate components behind perMonthRate; absent on legacy snapshots. */
+    components?: RetroactiveQuoteComponent[];
   } | null;
 }
 
@@ -668,22 +680,18 @@ export function calculateQuote(
       line.price_override = override;
     }
   }
+  const netForLine = (line: QuoteLine): number | null =>
+    line.price_override != null
+      ? Math.max(0, line.price_override)
+      : line.amount == null
+        ? null
+        : Math.max(0, line.amount - (line.discount ?? 0));
   for (const line of lines) {
     // The retroactive line's one-time contribution is owned by the pricing
     // block below (it derives - or overrides - the total once the monthly
     // rate exists); skipping it here keeps the two from double counting.
     if (line.service_key === "retroactive_bookkeeping" && input.retroactive) continue;
-    // The override replaces the standard amount outright and can price an
-    // unpriced line; without one the legacy per-line discount nets out of
-    // the standard amount exactly as before. Both clamp at zero per line:
-    // the effective monthly rate (and therefore the retroactive per-month
-    // rate) always follows the FINAL price and can never go negative.
-    const net =
-      line.price_override != null
-        ? Math.max(0, line.price_override)
-        : line.amount == null
-          ? null
-          : Math.max(0, line.amount - (line.discount ?? 0));
+    const net = netForLine(line);
     if (net == null) continue;
     switch (line.bucket) {
       case "monthly":
@@ -741,8 +749,38 @@ export function calculateQuote(
       line.amount = total;
       line.unpriced = false;
     }
+    const components = lines.flatMap((candidate): RetroactiveQuoteComponent[] => {
+      if (candidate.service_key === "retroactive_bookkeeping") return [];
+      if (candidate.bucket === "annual" && FEBRUARY_BILLED_SERVICE_KEYS.has(candidate.service_key)) return [];
+      const cycleNet = netForLine(candidate);
+      if (cycleNet == null) return [];
+      let monthlyRate: number;
+      switch (candidate.bucket) {
+        case "monthly":
+        case "payroll_monthly":
+          monthlyRate = cycleNet / cycle;
+          break;
+        case "quarterly":
+          monthlyRate = cycleNet / 3;
+          break;
+        case "annual":
+          monthlyRate = cycleNet / 12;
+          break;
+        default:
+          return [];
+      }
+      return [{
+        serviceKey: candidate.service_key,
+        productName: candidate.product_name,
+        bucket: candidate.bucket,
+        quantity: candidate.calc_quantity ?? candidate.quantity,
+        unitPrice: candidate.unit_price,
+        cycleNet,
+        monthlyRate,
+      }];
+    });
     totals.totalOneTime += total;
-    retroactive = { months, startMonth, perMonthRate, baseTotal, discountPercent: pct, total };
+    retroactive = { months, startMonth, perMonthRate, baseTotal, discountPercent: pct, total, components };
   }
 
   return { billingCycle: cycle, lines, totals, qbo, retroactive };

@@ -197,12 +197,11 @@ export function equityBreakdownOptionsFor(form: {
   ];
 }
 
-/** Older net-investment answers still seed their original account. */
+/** Seed labels for the three current equity choices. */
 const EQUITY_PICK_SEED: Record<string, { type: string; label: string }> = {
   contributions: { type: "owner_contributions", label: "Owner Contributions" },
   distributions: { type: "owner_distributions", label: "Owner Distributions" },
   grouped: { type: "other_equity", label: "Owner's Equity" },
-  net_investment: { type: "other_equity", label: "Net Investment Gain/Loss" },
 };
 
 /**
@@ -233,7 +232,7 @@ export function equitySeedPlan(form: {
   const picks = form.equityBreakdown && form.equityBreakdown.length > 0
     ? form.equityBreakdown
     : ["contributions", "distributions"];
-  const chosen = ["contributions", "distributions", "grouped", "net_investment"]
+  const chosen = ["contributions", "distributions", "grouped"]
     .filter((value) => picks.includes(value))
     .map((value) => ({
       type: EQUITY_PICK_SEED[value]!.type,
@@ -241,9 +240,7 @@ export function equitySeedPlan(form: {
         ? template?.contributions ?? names.contributions
         : value === "distributions"
           ? template?.distributions ?? names.distributions
-          : value === "grouped"
-            ? template?.grouped ?? names.grouped
-            : template?.netInvestment ?? EQUITY_PICK_SEED[value]!.label,
+          : template?.grouped ?? names.grouped,
     }));
   return perOwner
     ? owners.flatMap((o) => chosen.map((d) => ({ type: d.type, name: `${d.label} - ${o}` })))

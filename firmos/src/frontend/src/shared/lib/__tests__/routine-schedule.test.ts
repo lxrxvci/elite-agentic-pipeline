@@ -5,6 +5,7 @@ import {
   moveRoutineTask,
   parseFiscalYearEnd,
   planRoutineSeeds,
+  rebindRoutineScheduleToClose,
   resolveRoutineEntries,
   routineBucketOrder,
   routineEntrySummary,
@@ -211,6 +212,7 @@ describe('moveRoutineTask (shared by drag-and-drop and the keyboard controls)', 
       bucket: 'monthly',
       order: 1,
       dayOfMonth: 15,
+      followClose: true,
     })
   })
 
@@ -331,10 +333,58 @@ describe('resolveRoutineEntries + routineBucketOrder + summaries', () => {
   })
 
   it('defaultFieldsForBucket: monthly and the period buckets default to the tier day', () => {
-    expect(defaultFieldsForBucket('monthly', 10)).toEqual({ dayOfMonth: 10 })
-    expect(defaultFieldsForBucket('quarterly', 10)).toEqual({ daysAfterPeriodEnd: 10 })
-    expect(defaultFieldsForBucket('annual', 10)).toEqual({ daysAfterPeriodEnd: 10, fiscalYearEnd: null })
+    expect(defaultFieldsForBucket('monthly', 10)).toEqual({ dayOfMonth: 10, followClose: true })
+    expect(defaultFieldsForBucket('quarterly', 10)).toEqual({ daysAfterPeriodEnd: 10, followClose: true })
+    expect(defaultFieldsForBucket('annual', 10)).toEqual({ daysAfterPeriodEnd: 10, fiscalYearEnd: null, followClose: true })
     expect(defaultFieldsForBucket('daily', 10)).toEqual({ weekdays: [1, 2, 3, 4, 5] })
     expect(defaultFieldsForBucket('weekly', 10)).toEqual({ weekdays: [5], everyNWeeks: 1 })
+  })
+})
+
+describe('close-linked schedule rebinding', () => {
+  it('moves legacy defaults to the new close day and preserves custom overrides', () => {
+    const previous = [
+      def({ key: 'default', defaultEntry: { bucket: 'monthly', order: 0, dayOfMonth: 5, followClose: true } }),
+      def({ key: 'custom', defaultEntry: { bucket: 'monthly', order: 1, dayOfMonth: 5, followClose: true } }),
+      def({ key: 'weekly', defaultEntry: { bucket: 'weekly', order: 0, weekdays: [5], everyNWeeks: 1 } }),
+    ]
+    const next = [
+      def({ key: 'default', defaultEntry: { bucket: 'monthly', order: 0, dayOfMonth: 10, followClose: true } }),
+      def({ key: 'custom', defaultEntry: { bucket: 'monthly', order: 1, dayOfMonth: 10, followClose: true } }),
+      def({ key: 'weekly', defaultEntry: { bucket: 'weekly', order: 0, weekdays: [5], everyNWeeks: 1 } }),
+    ]
+    const stored: RoutineSchedule = {
+      default: { bucket: 'monthly', order: 0, dayOfMonth: 5 },
+      custom: { bucket: 'monthly', order: 1, dayOfMonth: 22 },
+      weekly: { bucket: 'weekly', order: 0, weekdays: [3], everyNWeeks: 2 },
+    }
+    const rebound = rebindRoutineScheduleToClose(next, stored, previous)
+    expect(rebound.default).toEqual({ bucket: 'monthly', order: 0, dayOfMonth: 10, followClose: true })
+    expect(rebound.custom).toMatchObject({ bucket: 'monthly', order: 1, dayOfMonth: 22, followClose: false })
+    expect(rebound.weekly).toEqual(stored.weekly)
+  })
+
+  it('honors an explicit custom flag even when its date equals the old default', () => {
+    const previous = [def({ key: 'task', defaultEntry: { bucket: 'monthly', order: 0, dayOfMonth: 5, followClose: true } })]
+    const next = [def({ key: 'task', defaultEntry: { bucket: 'monthly', order: 0, dayOfMonth: 10, followClose: true } })]
+    const rebound = rebindRoutineScheduleToClose(next, {
+      task: { bucket: 'monthly', order: 0, dayOfMonth: 5, followClose: false },
+    }, previous)
+    expect(rebound.task).toMatchObject({ dayOfMonth: 5, followClose: false })
+  })
+
+  it('rebinds and converts a 45-day close without clamping it to day 31', () => {
+    const previous = [def({ key: 'task', defaultEntry: { bucket: 'monthly', order: 0, dayOfMonth: 10, followClose: true } })]
+    const next = [def({ key: 'task', defaultEntry: { bucket: 'monthly', order: 0, daysAfterPeriodEnd: 45, followClose: true } })]
+    const rebound = rebindRoutineScheduleToClose(next, {
+      task: { bucket: 'monthly', order: 0, dayOfMonth: 10 },
+    }, previous)
+    expect(rebound.task).toEqual({ bucket: 'monthly', order: 0, daysAfterPeriodEnd: 45, followClose: true })
+    expect(routineEntrySummary(rebound.task!)).toBe('45 days after the month ends')
+    expect(planRoutineSeeds(next, rebound, { tierDay: 45 })[0]).toMatchObject({
+      scheduleType: 'monthly',
+      dayOfMonth: null,
+      daysAfterPeriodEnd: 45,
+    })
   })
 })

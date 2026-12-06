@@ -41,10 +41,12 @@ const answersNow = (): WizardAnswers => JSON.parse(screen.getByTestId('answers')
 describe('Jason selector: merchant processor multi-select', () => {
   it('opens an alphabetized searchable list and toggles selections with checkboxes', () => {
     render(<Harness initial={{ merchantAccounts: [] } as unknown as WizardAnswers} />)
+    expect(screen.getByTestId('processor-input').compareDocumentPosition(screen.getByTestId('merchant-reconcile')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.click(screen.getByTestId('processor-input'))
+    expect(screen.getByTestId('processor-listbox').querySelector('[role="option"]')).toHaveTextContent('Add processor')
     expect(
       Array.from(screen.getByTestId('processor-listbox').querySelectorAll('[role="option"]'))
-        .slice(0, 3)
+        .slice(1, 4)
         .map((option) => option.textContent),
     ).toEqual([
       'Clover',

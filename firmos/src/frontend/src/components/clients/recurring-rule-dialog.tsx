@@ -31,7 +31,7 @@ import type { StaffOption } from './overview-panel'
 /**
  * Create/edit dialog for a recurring rule. The schedule section is driven by
  * the schedule type: weekly shows weekday toggles, monthly and longer show
- * day-of-month OR nth-weekday ("2nd Tuesday") fields, and quarterly and
+ * day-of-month, nth-weekday, or period-end-offset fields, and quarterly and
  * longer require the anchor month the cadence runs from. Subtasks are one
  * per line. The server re-validates everything; local checks only keep the
  * round trip for real errors.
@@ -90,8 +90,9 @@ interface FormState {
   daysOfWeek: number[]
   /** J3: weekly cadence interval ("2" = every other week). */
   weekInterval: string
-  monthMode: 'day' | 'weekday'
+  monthMode: 'day' | 'weekday' | 'offset'
   dayOfMonth: string
+  daysAfterPeriodEnd: string
   weekOfMonth: string
   weekday: string
   anchorMonth: string
@@ -110,6 +111,7 @@ function emptyForm(defaultAnchorMonth: number): FormState {
     weekInterval: '1',
     monthMode: 'day',
     dayOfMonth: '15',
+    daysAfterPeriodEnd: '15',
     weekOfMonth: '1',
     weekday: '2',
     anchorMonth: String(defaultAnchorMonth),
@@ -127,8 +129,9 @@ function formFromRule(rule: ClientRuleListItem): FormState {
     scheduleType: rule.scheduleType,
     daysOfWeek: rule.daysOfWeek.length > 0 ? rule.daysOfWeek : [1],
     weekInterval: rule.weekInterval != null ? String(rule.weekInterval) : '1',
-    monthMode: rule.weekday != null && rule.weekOfMonth != null ? 'weekday' : 'day',
+    monthMode: rule.daysAfterPeriodEnd != null ? 'offset' : rule.weekday != null && rule.weekOfMonth != null ? 'weekday' : 'day',
     dayOfMonth: rule.dayOfMonth != null ? String(rule.dayOfMonth) : '15',
+    daysAfterPeriodEnd: rule.daysAfterPeriodEnd != null ? String(rule.daysAfterPeriodEnd) : '15',
     weekOfMonth: rule.weekOfMonth != null ? String(rule.weekOfMonth) : '1',
     weekday: rule.weekday != null ? String(rule.weekday) : '2',
     anchorMonth: rule.anchorMonth != null ? String(rule.anchorMonth) : '3',
@@ -167,7 +170,13 @@ export function buildRuleInput(form: FormState): RecurringRuleInput | { error: s
     input.weekInterval = interval
   }
   if (MONTH_BASED.includes(form.scheduleType)) {
-    if (form.monthMode === 'day') {
+    if (form.monthMode === 'offset') {
+      const days = Number(form.daysAfterPeriodEnd)
+      if (!Number.isInteger(days) || days < 1 || days > 365) {
+        return { error: 'Days after period end must be between 1 and 365.' }
+      }
+      input.daysAfterPeriodEnd = days
+    } else if (form.monthMode === 'day') {
       const day = Number(form.dayOfMonth)
       if (!Number.isInteger(day) || day < 1 || day > 31) {
         return { error: 'Day of month must be between 1 and 31.' }
@@ -381,11 +390,29 @@ export function RecurringRuleDialog({
                   <SelectContent>
                     <SelectItem value="day">A day of the month</SelectItem>
                     <SelectItem value="weekday">An nth weekday (2nd Tuesday)</SelectItem>
+                    <SelectItem value="offset">Days after period end</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
-              {form.monthMode === 'day' ? (
+              {form.monthMode === 'offset' ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="rule-days-after-period-end">Days after period end</Label>
+                  <Input
+                    id="rule-days-after-period-end"
+                    data-testid="rule-days-after-period-end"
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={form.daysAfterPeriodEnd}
+                    onChange={(e) => patch({ daysAfterPeriodEnd: e.target.value })}
+                    className="tnum h-9 w-28"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Calendar days are added to each actual period end, including across months and leap years.
+                  </p>
+                </div>
+              ) : form.monthMode === 'day' ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="rule-day-of-month">Day of month</Label>
                   <Input

@@ -7,6 +7,7 @@ import {
   nextRunFrom,
   pushWeekendToMonday,
   recurringBillingQuantityForMonth,
+  workPeriodForOccurrence,
   earlierPeriodIncomplete,
 } from "../src/recurring.ts";
 import type { LocalDate } from "../src/dates.ts";
@@ -89,6 +90,22 @@ test("monthly resolves by day_of_month across a short month", () => {
     advanceNextRun({ ...rule, next_run: "2026-02-28" }),
     ld("2026-03-31"), // day_of_month survives the clamp
   );
+});
+test("monthly period-end offsets retain their calendar-day meaning", () => {
+  const rule = { schedule_type: "monthly", days_after_period_end: 45 };
+  assert.deepEqual(nextRunFrom(rule, ld("2026-11-15")), ld("2026-12-15"));
+  assert.deepEqual(advanceNextRun({ ...rule, next_run: "2026-12-15" }), ld("2027-01-14"));
+  assert.deepEqual(advanceNextRun({ ...rule, next_run: "2027-01-14" }), ld("2027-02-14"));
+  assert.deepEqual(advanceNextRun({ ...rule, next_run: "2027-02-14" }), ld("2027-03-17"));
+  assert.deepEqual(advanceNextRun({ ...rule, next_run: "2028-02-14" }), ld("2028-03-16"));
+  assert.deepEqual(workPeriodForOccurrence(rule, ld("2026-12-15")), { year: 2026, month: 10 });
+  assert.deepEqual(workPeriodForOccurrence(rule, ld("2027-01-14")), { year: 2026, month: 11 });
+});
+test("quarterly period-end offsets use the source quarter, not the due month", () => {
+  const rule = { schedule_type: "quarterly", anchor_month: 12, days_after_period_end: 45 };
+  assert.deepEqual(nextRunFrom(rule, ld("2026-02-14")), ld("2026-02-14"));
+  assert.deepEqual(nextRunFrom(rule, ld("2026-02-15")), ld("2026-05-15"));
+  assert.deepEqual(workPeriodForOccurrence(rule, ld("2026-05-15")), { year: 2026, month: 3 });
 });
 test("monthly resolves by (weekday, week_of_month)", () => {
   // 2nd Tuesday: Sep 8 2026 → Oct 13 2026

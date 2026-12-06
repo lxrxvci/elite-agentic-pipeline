@@ -175,7 +175,7 @@ describe('ClientPropertiesPanel - property table', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByText('Depreciation breakdown')).toBeInTheDocument()
 
-    for (const key of ['land_value', 'building_value', 'improvements', 'furniture_fixtures', 'other']) {
+    for (const key of ['land_value', 'building_value', 'improvements', 'appliances', 'furniture', 'furniture_fixtures', 'other']) {
       const box = document.getElementById(`dep-${key}-known`)
       expect(box, `known checkbox for ${key}`).not.toBeNull()
     }

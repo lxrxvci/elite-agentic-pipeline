@@ -228,6 +228,15 @@ test("retroactive work prices per elapsed month at the effective monthly rate", 
     baseTotal: 700,
     discountPercent: null,
     total: 700,
+    components: [{
+      serviceKey: "bank_feed_management",
+      productName: "Bank Feed Management",
+      bucket: "monthly",
+      quantity: 1,
+      unitPrice: 100,
+      cycleNet: 100,
+      monthlyRate: 100,
+    }],
   });
   const line = quote.lines.find((l) => l.service_key === "retroactive_bookkeeping");
   assert.equal(line?.unpriced, false);
@@ -253,6 +262,30 @@ test("the retroactive per-month rate follows the WHOLE quote's effective monthly
   assert.equal(quote.retroactive?.months, 5);
   assert.equal(quote.retroactive?.total, 575);
   assert.equal(quote.totals.effectiveMonthly, 115); // unchanged by the retro line
+});
+test("retro components reconcile to the effective monthly rate without separate annual or one-time fees", () => {
+  const quote = calculateQuote({
+    services: [
+      { key: "bank_feed_management" },
+      { key: "payroll_quarterly_filings" },
+      { key: "1099_collection" },
+      { key: "qbo_setup" },
+      { key: "retroactive_bookkeeping" },
+    ],
+    specialtyReports: [{ name: "Annual Review", frequency: "annual", flatPrice: 120 }],
+    retroactive: { startDate: "2026-01-01", currentMonth: { year: 2026, month: 8 } },
+  });
+  const components = quote.retroactive?.components ?? [];
+  assert.deepEqual(components.map((component) => component.serviceKey), [
+    "bank_feed_management",
+    "payroll_quarterly_filings",
+    "specialty_report_1",
+  ]);
+  assert.equal(components.reduce((sum, component) => sum + component.monthlyRate, 0), 125);
+  assert.equal(quote.retroactive?.perMonthRate, 125);
+  assert.equal(quote.totals.effectiveMonthly, 125);
+  assert.equal(components.some((component) => component.serviceKey === "1099_collection"), false);
+  assert.equal(components.some((component) => component.serviceKey === "qbo_setup"), false);
 });
 test("retroactive stays 'quoted at review' without a scope or a rate base", () => {
   const noScope = calculateQuote({ services: [{ key: "retroactive_bookkeeping" }] });

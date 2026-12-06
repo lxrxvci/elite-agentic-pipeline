@@ -9,6 +9,7 @@ import { SearchSelect, type SearchSelectOption } from '@/components/ui/search-se
 import { SopChoiceFields, type SopStatus } from './sop-choice'
 import type { ContactLookupResults } from '@/server/contact-lookup'
 import { contactChannelBusinesses, type ContactBusinessAssociation, type ContactChannel } from '@/shared/lib/contact-channels'
+import { isRealEstateIndustry } from '@/shared/lib/real-estate'
 import type { IntakeAccountInput } from '@/server/intake'
 import type { InstitutionRow } from '@/server/institutions'
 import type { MerchantProcessorRow } from '@/server/merchant-processors'
@@ -24,6 +25,7 @@ import { ContactPicker, type ContactPickerHit } from './contact-picker'
 import { NoteOnYesPanel } from './note-on-yes-panel'
 import { PayrollServicesScreen } from './payroll-services'
 import { ProcessorStackScreen } from './processor-stack'
+import { PropertySetupScreen } from './property-setup'
 import { dateTextDigits, dateTextToIso, isoToDateText, maskDateText } from './date-text'
 import { formatPhone, phoneDigits } from './format'
 import { RoutineSchedulerScreen } from './routine-scheduler'
@@ -300,6 +302,7 @@ export function ServicesScreen({
     ]
   }
   const addonValues = values.filter((v) => options.some((o) => o.value === v))
+  const realEstateClassTracking = answers.isRealEstateClient === true && isRealEstateIndustry(answers.industry)
   // L1 (H1, 10_06 00:37:30): the pending custom-work deletion - every delete
   // confirms first (H4, 00:31:41).
   const [pendingDelete, setPendingDelete] = useState<{ name: string; consequence: string; remove: () => void } | null>(null)
@@ -474,7 +477,8 @@ export function ServicesScreen({
         </h2>
         <ul className="mt-2 space-y-2">
           {options.map((o) => {
-            const on = addonValues.includes(o.value)
+            const derived = o.value === 'class_tracking' && realEstateClassTracking
+            const on = addonValues.includes(o.value) || derived
             return (
               <li key={o.value}>
                 <button
@@ -482,6 +486,8 @@ export function ServicesScreen({
                   aria-pressed={on}
                   data-testid={`addon-${o.value}`}
                   data-selected={on || undefined}
+                  data-derived={derived || undefined}
+                  disabled={derived}
                   onClick={() => toggle(o.value)}
                   className={cn(
                     'flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
@@ -502,6 +508,7 @@ export function ServicesScreen({
                   <span className="min-w-0">
                     <span className="block text-sm font-medium text-foreground">{o.label}</span>
                     {o.sub && <span className="mt-0.5 block text-xs text-muted-foreground">{o.sub}</span>}
+                    {derived && <span className="mt-0.5 block text-xs text-muted-foreground">Added from your real estate answers</span>}
                   </span>
                 </button>
               </li>
@@ -525,16 +532,16 @@ export function ServicesScreen({
               const qualified = laterAddonQualified(o.value, answers)
               const factor = qualified ? qualifyingFactorFor(o.value, answers) : null
               return (
-                <li key={o.value} className="flex items-baseline justify-between gap-3 py-2" data-testid={`later-${o.value}`}>
-                  <span className="text-sm text-muted-foreground">{o.label}</span>
-                  <span className="flex shrink-0 items-center gap-2">
+                <li key={o.value} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start sm:justify-between" data-testid={`later-${o.value}`}>
+                  <span className="min-w-0 flex-1 break-words text-sm text-muted-foreground">{o.label}</span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
                     {/* L4 (G6): the real qualifying factor, linked back. */}
                     {factor && (
                       <button
                         type="button"
                         data-testid={`factor-${o.value}`}
                         onClick={() => onJumpTo?.(factor.chapterId, factor.questionId)}
-                        className="text-[11px] font-medium text-firm-brand-strong transition-colors hover:text-firm-brand focus-visible:outline-2 focus-visible:outline-ring"
+                        className="min-w-0 break-words text-left text-[11px] font-medium text-firm-brand-strong transition-colors hover:text-firm-brand focus-visible:outline-2 focus-visible:outline-ring"
                       >
                         {factor.reason} →
                       </button>
@@ -1388,7 +1395,7 @@ export function RepeatableScreen({
   onCommit: (items: Array<Record<string, unknown>>) => void
   onAdvance: () => void
   /** J1 (C5): the type-ahead lookup behind `contactPicker` repeatables. */
-  contactSearch?: ((query: string, associationContactId?: number | null) => Promise<ContactLookupResults | null>) | null
+  contactSearch?: ((query: string, associationContactId?: number | null, role?: 'cpa') => Promise<ContactLookupResults | null>) | null
   /** J1 (E4): the merchant_processors list behind `processor` item fields. */
   processors?: MerchantProcessorRow[]
   onAddProcessor?: (name: string) => Promise<MerchantProcessorRow | null>
@@ -1398,8 +1405,12 @@ export function RepeatableScreen({
   reportTools?: ReportTools
 }) {
   const rep = q.repeatable!
+  const searchFirst = rep.contactPicker === true && q.id === 'contacts' && contactSearch != null
   const [draft, setDraft] = useState<Record<string, unknown>>(q.id === 'reports' ? { isCommon: false } : {})
   const [error, setError] = useState<string | null>(null)
+  const [createRequested, setCreateRequested] = useState(false)
+  const [duplicateHits, setDuplicateHits] = useState<ContactPickerHit[]>([])
+  const [checkingDuplicates, setCheckingDuplicates] = useState(false)
   // K1 (09_30 00:38:21): Continue with a filled-but-unadded draft asks
   // "save this before proceeding?" instead of silently committing it (the
   // 00:23:52 processor bug) or silently dropping it.
@@ -1487,7 +1498,26 @@ export function RepeatableScreen({
     return next
   }
 
-  const addAnother = async () => {
+  const commitContact = (hit: ContactPickerHit) => {
+    if (hit.kind !== 'contact') return
+    const item = rep.pickerItem
+      ? rep.pickerItem(hit)
+      : {
+          contactId: hit.id,
+          firstName: hit.firstName,
+          lastName: hit.lastName,
+          entityName: hit.entityName,
+          email: hit.email,
+          phone: hit.phone,
+          relationshipType: 'related',
+        }
+    setError(null)
+    setDuplicateHits([])
+    setCreateRequested(false)
+    onCommit([...items, item])
+  }
+
+  const addAnother = async (allowDistinct = false) => {
     if (capped) return
     const err = validateFields(rep.itemFields, draft)
     if (err || !draftValid) {
@@ -1500,12 +1530,31 @@ export function RepeatableScreen({
       return
     }
     try {
+      const name = String(
+        draft.entityName || [draft.firstName, draft.lastName].filter(Boolean).join(' ') || draft.name || '',
+      ).trim()
+      if (searchFirst && contactSearch && draft.contactId == null && !allowDistinct && name) {
+        setCheckingDuplicates(true)
+        const results = await contactSearch(name)
+        const folded = name.replace(/\s+/g, ' ').toLocaleLowerCase()
+        const matches = (results?.contacts ?? []).filter(
+          (hit) => hit.name.replace(/\s+/g, ' ').toLocaleLowerCase() === folded,
+        )
+        if (matches.length > 0) {
+          setDuplicateHits(matches)
+          return
+        }
+      }
       const saved = await persistItemLists(draft)
       setError(null)
+      setDuplicateHits([])
+      setCreateRequested(false)
       onCommit([...items, saved])
       setDraft(q.id === 'reports' ? { isCommon: false } : {})
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not add this item - try again.')
+    } finally {
+      setCheckingDuplicates(false)
     }
   }
 
@@ -1650,9 +1699,6 @@ export function RepeatableScreen({
           </p>
         ) : (
           <>
-            {/* J1 (C5): the type-ahead - picking an existing contact commits
-                a LINKED item straight onto the list (no duplicate record);
-                the draft form below stays as the create-new path. */}
             {rep.contactPicker && contactSearch && (
               <div className="mb-3">
                 <ContactPicker
@@ -1663,70 +1709,83 @@ export function RepeatableScreen({
                     .filter((id): id is number => typeof id === 'number')}
                   ariaLabel="Search existing contacts"
                   placeholder="Search people already on file…"
-                  onPick={(hit: ContactPickerHit) => {
-                    if (hit.kind !== 'contact') return
+                  createLabel={(name) => `Add "${name || 'new'}" as a new contact`}
+                  onPick={commitContact}
+                  onCreateNew={searchFirst ? (name) => {
+                    const [firstName, ...rest] = name.trim().split(/\s+/)
                     setError(null)
-                    // K4 (B6): each repeatable maps the pick onto its own
-                    // item shape (owners get the owner role); the contacts
-                    // card keeps the default mapping.
-                    const item = rep.pickerItem
-                      ? rep.pickerItem(hit)
-                      : {
-                          contactId: hit.id,
-                          firstName: hit.firstName,
-                          lastName: hit.lastName,
-                          entityName: hit.entityName,
-                          email: hit.email,
-                          phone: hit.phone,
-                          relationshipType: 'related',
-                        }
-                    onCommit([...items, item])
-                  }}
+                    setDuplicateHits([])
+                    setCreateRequested(true)
+                    setDraft(rep.itemFields.some((field) => field.key === 'firstName')
+                      ? { firstName, lastName: rest.join(' ') }
+                      : { name: name.trim() })
+                  } : undefined}
                 />
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  Existing people link - never a second record for the same person.
+                  Select an existing person, or use the pinned Add New Contact action.
                 </p>
               </div>
             )}
-            {prefills.length > 0 && (
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <span className="text-xs text-muted-foreground">Prefill:</span>
-                {prefills.map((p, i) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    data-testid={`prefill-${i}`}
-                    onClick={() => setDraft((d) => ({ ...d, ...p.patch }))}
-                    className="inline-flex items-center rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-firm-brand/60 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  >
-                    {p.label}
-                  </button>
-                ))}
+            {duplicateHits.length > 0 && (
+              <div className="mb-3 rounded-md border border-status-waiting-client bg-muted p-3" role="alert" data-testid="duplicate-contact-choice">
+                <p className="text-sm font-medium">A matching person is already on file.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Link an existing record or explicitly create a different person.</p>
+                <ul className="mt-3 space-y-2">
+                  {duplicateHits.map((hit) => (
+                    <li key={`${hit.kind}-${hit.id}`} className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-0 flex-1 text-sm">{hit.name}</span>
+                      <Button type="button" size="sm" variant="outline" onClick={() => commitContact(hit)}>Use this contact</Button>
+                    </li>
+                  ))}
+                </ul>
+                <Button className="mt-3" type="button" size="sm" variant="ghost" onClick={() => void addAnother(true)}>
+                  Create distinct contact
+                </Button>
               </div>
             )}
-            <FieldGrid
-              fields={rep.itemFields}
-              value={draft}
-              onChange={(k, v) => setDraft((d) => ({ ...d, [k]: v }))}
-              processors={processors}
-              onAddProcessor={onAddProcessor}
-              optionLists={optionLists}
-              onAddOptionListValue={onAddOptionListValue}
-              reportTools={reportTools}
-            />
-            <div className="mt-3">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={addAnother}
-                disabled={!draftValid}
-                data-testid="add-another"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden />
-                {rep.addLabel}
-              </Button>
-            </div>
+            {(!searchFirst || createRequested) && (
+              <>
+                {prefills.length > 0 && (
+                  <div className="mb-3 flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted-foreground">Prefill:</span>
+                    {prefills.map((p, i) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        data-testid={`prefill-${i}`}
+                        onClick={() => setDraft((d) => ({ ...d, ...p.patch }))}
+                        className="inline-flex items-center rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-firm-brand/60 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <FieldGrid
+                  fields={rep.itemFields}
+                  value={draft}
+                  onChange={(k, v) => setDraft((d) => ({ ...d, [k]: v }))}
+                  processors={processors}
+                  onAddProcessor={onAddProcessor}
+                  optionLists={optionLists}
+                  onAddOptionListValue={onAddOptionListValue}
+                  reportTools={reportTools}
+                />
+                <div className="mt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void addAnother()}
+                    disabled={!draftValid || checkingDuplicates}
+                    data-testid="add-another"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden />
+                    {checkingDuplicates ? 'Checking…' : rep.addLabel}
+                  </Button>
+                </div>
+              </>
+            )}
           </>
         )}
       </div>
@@ -1802,7 +1861,7 @@ function BusinessAssociations({
   channel: ContactChannel
   label: string
   contactId?: number | null
-  contactSearch?: ((query: string, associationContactId?: number | null) => Promise<ContactLookupResults | null>) | null
+  contactSearch?: ((query: string, associationContactId?: number | null, role?: 'cpa') => Promise<ContactLookupResults | null>) | null
   testidPrefix: string
   onChange: (businesses: ContactBusinessAssociation[]) => void
 }) {
@@ -1876,7 +1935,7 @@ function ChannelList({
   values: Array<ContactChannel | string>
   currentBusinessName: string
   contactId?: number | null
-  contactSearch?: ((query: string, associationContactId?: number | null) => Promise<ContactLookupResults | null>) | null
+  contactSearch?: ((query: string, associationContactId?: number | null, role?: 'cpa') => Promise<ContactLookupResults | null>) | null
   testidPrefix: string
   onChange: (next: ContactChannel[]) => void
 }) {
@@ -1951,22 +2010,31 @@ function FieldsScreen({
   onApply: (patch: Partial<WizardAnswers>) => void
   onAdvance: () => void
   showNavigation?: boolean
-  contactSearch?: ((query: string, associationContactId?: number | null) => Promise<ContactLookupResults | null>) | null
+  contactSearch?: ((query: string, associationContactId?: number | null, role?: 'cpa') => Promise<ContactLookupResults | null>) | null
   optionLists?: Record<string, OptionListValueLite[]>
   onAddOptionListValue?: (listKey: string, name: string) => Promise<OptionListValueLite | null>
 }) {
   const [error, setError] = useState<string | null>(null)
   const [typed, setTyped] = useState<Record<string, unknown>>({})
+  const [createRequested, setCreateRequested] = useState(false)
+  const [duplicateHit, setDuplicateHit] = useState<ContactPickerHit | null>(null)
   const fields = q.fields ?? []
   const picker = q.contactPicker
+  const pickerMode = picker?.mode === 'referral'
+    ? answers.referralSource === 'CPA referral' ? 'cpa' : 'client'
+    : picker?.mode ?? 'all'
+  const pickerPlaceholder = pickerMode === 'cpa'
+    ? 'Search CPAs on file…'
+    : pickerMode === 'client'
+      ? 'Search clients on file…'
+      : picker?.placeholder ?? ''
   const derived: Record<string, unknown> = q.fieldsValue
     ? q.fieldsValue(answers)
     : Object.fromEntries(fields.map((f) => [f.key, answers[f.key]]))
-  // J1 (C6/C7): picker-first cards - the link keys ride the form value so
-  // apply() round-trips them into form_data untouched by the fields.
   const baseValue: Record<string, unknown> = picker
     ? {
         ...derived,
+        [picker.nameKey]: derived[picker.nameKey] ?? answers[picker.nameKey] ?? '',
         [picker.linkKey]: answers[picker.linkKey] ?? null,
         ...(picker.clientLinkKey ? { [picker.clientLinkKey]: answers[picker.clientLinkKey] ?? null } : {}),
       }
@@ -1976,7 +2044,14 @@ function FieldsScreen({
     const v = value[f.key]
     return v != null && String(v).trim() !== ''
   })
-  const submit = async () => {
+  const submit = async (allowDistinct = false) => {
+    const linkedId = picker ? value[picker.linkKey] : null
+    const linkedClient = picker?.clientLinkKey ? value[picker.clientLinkKey] : null
+    const candidateName = picker ? String(value[picker.nameKey] ?? '').trim() : ''
+    if (picker?.createFirst && linkedId == null && linkedClient == null && !candidateName) {
+      setError('Select an existing record or choose Add New.')
+      return
+    }
     const err = q.required ? validateFields(fields, value) : validateFields(fields.filter((f) => {
       const v = value[f.key]
       return v != null && String(v).trim() !== ''
@@ -1985,9 +2060,17 @@ function FieldsScreen({
       setError(err)
       return
     }
+    if (picker?.createFirst && pickerMode !== 'client' && !allowDistinct && linkedId == null && candidateName && contactSearch) {
+      const results = await contactSearch(candidateName)
+      const folded = candidateName.replace(/\s+/g, ' ').toLocaleLowerCase()
+      const match = results?.contacts.find((hit) => hit.name.replace(/\s+/g, ' ').toLocaleLowerCase() === folded)
+      if (match) {
+        setDuplicateHit(match)
+        return
+      }
+    }
     setError(null)
-    // K3 (J2): list-backed text fields persist to their lists on commit -
-    // "once added through an intake, it stays in the database" (DB1).
+    setDuplicateHit(null)
     if (onAddOptionListValue) {
       for (const f of fields) {
         const v = value[f.key]
@@ -2001,17 +2084,19 @@ function FieldsScreen({
   }
   const linkedContactId = picker ? (value[picker.linkKey] as number | null | undefined) : null
   const linkedClientId = picker?.clientLinkKey ? (value[picker.clientLinkKey] as number | null | undefined) : null
+  const showPickerFields = !picker?.createFirst || createRequested ||
+    (linkedContactId == null && linkedClientId == null && hasAny) ||
+    (picker.nameKey === 'cpaName' && linkedContactId != null)
   const pickerPick = (hit: ContactPickerHit) => {
     if (!picker) return
     const patch: Record<string, unknown> = { ...value, [picker.nameKey]: hit.name }
     if (picker.emailKey) patch[picker.emailKey] = hit.kind === 'contact' ? (hit.email ?? '') : ''
-    // K4 (B6): the main-contact picker prefills phone too.
     if (picker.phoneKey) patch[picker.phoneKey] = hit.kind === 'contact' ? (hit.phone ?? '') : ''
-    // M5 (C3): form-local hits carry id -1 (no DB row) - the link key
-    // only writes a real FK.
     patch[picker.linkKey] = hit.kind === 'contact' && hit.id > 0 ? hit.id : null
     if (picker.clientLinkKey) patch[picker.clientLinkKey] = hit.kind === 'client' ? hit.id : null
     setTyped({})
+    setCreateRequested(false)
+    setDuplicateHit(null)
     onApply(q.apply(answers, patch))
   }
   return (
@@ -2025,13 +2110,25 @@ function FieldsScreen({
       {picker && contactSearch && (
         <div>
           <ContactPicker
-            search={contactSearch}
-            includeClients={picker.clientLinkKey != null}
-            ariaLabel={picker.placeholder}
-            placeholder={picker.placeholder}
-            createLabel={(name) => `Add "${name}" as new`}
+            search={(query) => contactSearch(query, undefined, pickerMode === 'cpa' ? 'cpa' : undefined)}
+            includeContacts={pickerMode !== 'client'}
+            includeClients={pickerMode === 'client' || (pickerMode === 'all' && picker.clientLinkKey != null)}
+            ariaLabel={pickerPlaceholder}
+            placeholder={pickerPlaceholder}
+            createLabel={(name) => pickerMode === 'cpa'
+              ? `Add "${name || 'new'}" as a new CPA`
+              : pickerMode === 'client'
+                ? `Add "${name || 'new'}" as a new client`
+                : `Add "${name}" as new`}
             onPick={pickerPick}
-            onCreateNew={(name) => {
+            onCreateNew={async (name) => {
+              if (pickerMode === 'client') {
+                const { createReferralClientAction } = await import('@/server/actions/contacts')
+                const result = await createReferralClientAction(name)
+                if (!result.ok) throw new Error(result.error)
+                pickerPick(result.data)
+                return
+              }
               const patch: Record<string, unknown> = {
                 ...value,
                 [picker.nameKey]: name,
@@ -2039,6 +2136,8 @@ function FieldsScreen({
               }
               if (picker.clientLinkKey) patch[picker.clientLinkKey] = null
               setTyped({})
+              setCreateRequested(true)
+              setDuplicateHit(null)
               onApply(q.apply(answers, patch))
             }}
           />
@@ -2051,22 +2150,31 @@ function FieldsScreen({
               Linked to the existing record - no duplicate is created.
             </p>
           )}
+          {duplicateHit && (
+            <div className="mt-3 rounded-md border border-status-waiting-client bg-muted p-3" role="alert" data-testid="duplicate-contact-choice">
+              <p className="text-sm font-medium">{duplicateHit.name} is already on file.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Use that record, or explicitly create a different person with the same name.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button type="button" size="sm" onClick={() => pickerPick(duplicateHit)}>Use existing contact</Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => void submit(true)}>Create distinct contact</Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
-      <FieldGrid
-        fields={fields}
-        value={value}
-        optionLists={optionLists}
-        onAddOptionListValue={onAddOptionListValue}
-        onChange={(k, v) => {
-          // B1: the typed text renders as-is from here on, even when the
-          // question's apply() normalizes it (trimmed whitespace, split
-          // names) - the derived value can never eat a keystroke.
-          setTyped((t) => ({ ...t, [k]: v }))
-          const next = { ...value, [k]: v }
-          onApply(q.apply(answers, next))
-        }}
-      />
+      {showPickerFields && (
+        <FieldGrid
+          fields={fields}
+          value={value}
+          optionLists={optionLists}
+          onAddOptionListValue={onAddOptionListValue}
+          onChange={(k, v) => {
+            setTyped((t) => ({ ...t, [k]: v }))
+            const next = { ...value, [k]: v }
+            onApply(q.apply(answers, next))
+          }}
+        />
+      )}
       {q.contactChannels === true && (
         <div className="space-y-5" data-testid="contact-channels">
           <ChannelList
@@ -2312,7 +2420,7 @@ function GroupedIntakeCard({
     onAdvance()
   }
   return (
-    <div className="space-y-4" data-testid={q.id === 're-yes' ? 'property-intake-card' : `question-group-${q.id}`}>
+    <div className="space-y-4" data-testid={`question-group-${q.id}`}>
       <QuestionScreen
         {...props}
         q={q}
@@ -2419,7 +2527,7 @@ export function QuestionScreen({
   merchantProcessors?: MerchantProcessorRow[]
   onAddMerchantProcessor?: (name: string) => Promise<MerchantProcessorRow | null>
   /** J1 (C5/C6/C7): the contact+client type-ahead behind picker questions. */
-  contactSearch?: ((query: string, associationContactId?: number | null) => Promise<ContactLookupResults | null>) | null
+  contactSearch?: ((query: string, associationContactId?: number | null, role?: 'cpa') => Promise<ContactLookupResults | null>) | null
   /** K3 (DB1/J1): the option_list_values rows behind optionsFromList
    *  questions/fields, and the persist write for customs. */
   optionLists?: Record<string, OptionListValueLite[]>
@@ -2520,6 +2628,20 @@ export function QuestionScreen({
         onRenameVendor={onRenameVendor ?? (async () => null)}
         onVendorDefaults={onVendorDefaults ?? (async () => null)}
         showNavigation={showNavigation}
+      />
+    )
+  }
+
+  if (q.type === 'property-setup') {
+    return (
+      <PropertySetupScreen
+        q={q}
+        answers={answers}
+        onApply={onApply}
+        onAdvance={onAdvance}
+        showNavigation={showNavigation}
+        optionLists={optionLists}
+        onAddOptionListValue={onAddOptionListValue}
       />
     )
   }
@@ -2859,8 +2981,7 @@ export function QuestionScreen({
   }
 
   // B21 checklist: pre-selected items the user can unselect; unselecting
-  // everything is a valid answer, so Continue never disables. I3: options
-  // may derive from the current answers (the online-access checklist).
+  // everything is a valid answer, so Continue never disables.
   if (q.type === 'checklist') {
     const values = (q.get(answers) as string[]) ?? []
     const options = q.options ?? q.dynamicOptions?.(answers) ?? []

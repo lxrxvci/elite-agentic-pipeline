@@ -1,7 +1,7 @@
 /**
  * The D2 account display standard (meeting #3, 00:18:10 / 00:32:17):
  * "bank name -> account type -> last 4" everywhere an account is named -
- * intake mini-forms, the online-access checklist, the review screen, the
+ * intake mini-forms, the online-access summary, the review screen, the
  * statements grid/queue, the client record's accounts table, and vault slot
  * labels. The intake nickname field is gone (D1); the identifier is the
  * bank plus the masked last-4 capture.

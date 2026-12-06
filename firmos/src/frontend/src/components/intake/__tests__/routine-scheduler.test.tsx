@@ -124,7 +124,7 @@ describe('J3 routine scheduler screen', () => {
     // R5: the monthly cards default to the client's close tier day (10 here).
     render(<Harness initial={base} />)
     expect(screen.getByTestId('schedule-summary-categorize_transactions')).toHaveTextContent('Day 10 of the month')
-    expect(screen.getByTestId('schedule-summary-client_questions')).toHaveTextContent('Day 25 of the month')
+    expect(screen.getByTestId('schedule-summary-client_questions')).toHaveTextContent('Day 10 of the month')
     // ...and a different tier repaints the default.
     render(<Harness initial={{ ...base, monthlyCloseTier: '5' }} />)
     const summaries = screen.getAllByTestId('schedule-summary-categorize_transactions')
@@ -147,6 +147,7 @@ describe('J3 routine scheduler screen', () => {
       order: 1,
       fiscalYearEnd: '06-30',
       daysAfterPeriodEnd: 45,
+      followClose: false,
     })
     expect(screen.getByTestId('schedule-summary-send_reports')).toHaveTextContent(
       '45 days after the fiscal year ends (6/30)',

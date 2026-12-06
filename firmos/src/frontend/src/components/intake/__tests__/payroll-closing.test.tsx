@@ -31,13 +31,13 @@ describe('payroll and closing schedules', () => {
     expect(screen.getAllByTestId('continue')).toHaveLength(1)
     fireEvent.click(screen.getByTestId('continue'))
     expect(screen.getByRole('alert')).toHaveTextContent('Days after period end is required')
-    fireEvent.change(screen.getByLabelText('Days after period end'), { target: { value: '20' } })
+    fireEvent.change(screen.getByLabelText('Days after period end'), { target: { value: '45' } })
     fireEvent.click(screen.getByTestId('continue'))
     const answers = JSON.parse(screen.getByTestId('answers').textContent!) as WizardAnswers
-    expect(answers).toMatchObject({ monthlyCloseTier: '15', closeDeadlineChoice: 'other', closeDeadlineDaysAfterEnd: 20 })
-    expect(closeTierDay(answers)).toBe(20)
+    expect(answers).toMatchObject({ monthlyCloseTier: '15', closeDeadlineChoice: 'other', closeDeadlineDaysAfterEnd: 45 })
+    expect(closeTierDay(answers)).toBe(45)
     const reports = deriveRoutineTasks(answers).find((task) => task.key === 'send_reports')!
-    expect(reports.defaultEntry.daysAfterPeriodEnd).toBe(20)
+    expect(reports.defaultEntry.daysAfterPeriodEnd).toBe(45)
   })
 
   it('keeps semi-annual cadence and uses the numeric close offset', () => {

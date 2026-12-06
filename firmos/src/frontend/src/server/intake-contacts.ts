@@ -139,11 +139,20 @@ export async function syncIntakeContacts(intakeId: number): Promise<IntakeContac
         ...splitName(trim(form.cpaName)),
       }, 'cpa')
     }
-    if (trim(form.referralWho)) {
+    if (trim(form.referralWho) && form.referralClientId == null) {
       ids.referralContactId = await persist({
         name: trim(form.referralWho),
         contactId: form.referralContactId,
       }, 'referral')
+      if (form.referralSource === 'CPA referral' && ids.referralContactId != null) {
+        await tx.insert(intakeContactLinks).values({
+          intakeId,
+          contactId: ids.referralContactId,
+          role: 'cpa',
+          source: 'intake:referral-cpa',
+          updatedAt: new Date(),
+        }).onConflictDoNothing()
+      }
     }
 
     const contactsForm = (form.contacts ?? []).map((contact, index) => ({ ...contact, contactId: ids.contacts[index] ?? null }))

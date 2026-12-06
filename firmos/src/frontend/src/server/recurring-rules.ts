@@ -94,6 +94,7 @@ export interface RecurringRuleInput {
   /** Weekly cadence: 0 = Sunday. */
   daysOfWeek?: number[] | null;
   dayOfMonth?: number | null;
+  daysAfterPeriodEnd?: number | null;
   /** 0 = Sunday; paired with weekOfMonth for "2nd Tuesday" schedules. */
   weekday?: number | null;
   /** 1-4, or -1 for last. */
@@ -114,6 +115,7 @@ interface NormalizedSchedule {
   scheduleType: ScheduleType;
   daysOfWeek: string | null;
   dayOfMonth: number | null;
+  daysAfterPeriodEnd: number | null;
   weekday: number | null;
   weekOfMonth: number | null;
   anchorMonth: number | null;
@@ -134,12 +136,16 @@ function validateSchedule(input: RecurringRuleInput): NormalizedSchedule {
     throw new RecurringRuleError(400, `Unknown schedule type: ${String(input.scheduleType)}`);
   }
   const dayOfMonth = input.dayOfMonth ?? null;
+  const daysAfterPeriodEnd = input.daysAfterPeriodEnd ?? null;
   const weekday = input.weekday ?? null;
   const weekOfMonth = input.weekOfMonth ?? null;
   const anchorMonth = input.anchorMonth ?? null;
 
   if (dayOfMonth != null && !isIntInRange(dayOfMonth, 1, 31)) {
     throw new RecurringRuleError(400, "Day of month must be between 1 and 31.");
+  }
+  if (daysAfterPeriodEnd != null && !isIntInRange(daysAfterPeriodEnd, 1, 365)) {
+    throw new RecurringRuleError(400, "Days after period end must be between 1 and 365.");
   }
   if (weekday != null && !isIntInRange(weekday, 0, 6)) {
     throw new RecurringRuleError(400, "Weekday must be 0 (Sunday) through 6 (Saturday).");
@@ -161,6 +167,7 @@ function validateSchedule(input: RecurringRuleInput): NormalizedSchedule {
         scheduleType: "daily",
         daysOfWeek: null,
         dayOfMonth: null,
+        daysAfterPeriodEnd: null,
         weekday: null,
         weekOfMonth: null,
         anchorMonth: null,
@@ -177,19 +184,17 @@ function validateSchedule(input: RecurringRuleInput): NormalizedSchedule {
         scheduleType: "weekly",
         daysOfWeek: days.join(","),
         dayOfMonth: null,
+        daysAfterPeriodEnd: null,
         weekday: null,
         weekOfMonth: null,
         anchorMonth: null,
-        // J3: 1 = every week, stored as null so plain weekly rows stay clean.
         weekInterval: weekInterval != null && weekInterval > 1 ? weekInterval : null,
       };
     }
     default: {
-      if (dayOfMonth != null && (weekday != null || weekOfMonth != null)) {
-        throw new RecurringRuleError(
-          400,
-          "Choose either a day of the month or an nth weekday, not both.",
-        );
+      const dateChoices = [dayOfMonth != null, daysAfterPeriodEnd != null, weekday != null || weekOfMonth != null].filter(Boolean).length;
+      if (dateChoices > 1) {
+        throw new RecurringRuleError(400, "Choose one day-of-month, nth-weekday, or period-end offset schedule.");
       }
       if ((weekday == null) !== (weekOfMonth == null)) {
         throw new RecurringRuleError(400, "An nth-weekday schedule needs both a week and a weekday.");
@@ -197,10 +202,10 @@ function validateSchedule(input: RecurringRuleInput): NormalizedSchedule {
       return {
         scheduleType: input.scheduleType,
         daysOfWeek: null,
-        dayOfMonth,
+        dayOfMonth: daysAfterPeriodEnd == null ? dayOfMonth : null,
+        daysAfterPeriodEnd,
         weekday,
         weekOfMonth,
-        // Anchor only means something on quarterly and longer (§6.4).
         anchorMonth: input.scheduleType === "monthly" ? null : anchorMonth,
         weekInterval: null,
       };
@@ -242,6 +247,7 @@ function toRuleShape(schedule: NormalizedSchedule): RecurringRuleShape {
     schedule_type: schedule.scheduleType,
     days_of_week: schedule.daysOfWeek,
     day_of_month: schedule.dayOfMonth,
+    days_after_period_end: schedule.daysAfterPeriodEnd,
     weekday: schedule.weekday,
     week_of_month: schedule.weekOfMonth,
     anchor_month: schedule.anchorMonth,
@@ -317,6 +323,7 @@ export interface ClientRuleListItem {
   /** Parsed weekday numbers, 0 = Sunday (weekly rules). */
   daysOfWeek: number[];
   dayOfMonth: number | null;
+  daysAfterPeriodEnd?: number | null;
   weekday: number | null;
   weekOfMonth: number | null;
   anchorMonth: number | null;
@@ -371,6 +378,7 @@ export async function listClientRules(
       schedule_type: rule.scheduleType,
       days_of_week: rule.daysOfWeek,
       day_of_month: rule.dayOfMonth,
+      days_after_period_end: rule.daysAfterPeriodEnd,
       weekday: rule.weekday,
       week_of_month: rule.weekOfMonth,
       anchor_month: rule.anchorMonth,
@@ -386,6 +394,7 @@ export async function listClientRules(
       scheduleType: rule.scheduleType,
       daysOfWeek: parseDaysOfWeek(rule.daysOfWeek),
       dayOfMonth: rule.dayOfMonth,
+      daysAfterPeriodEnd: rule.daysAfterPeriodEnd,
       weekday: rule.weekday,
       weekOfMonth: rule.weekOfMonth,
       anchorMonth: rule.anchorMonth,
@@ -511,6 +520,7 @@ const SCHEDULE_FIELDS = [
   "scheduleType",
   "daysOfWeek",
   "dayOfMonth",
+  "daysAfterPeriodEnd",
   "weekday",
   "weekOfMonth",
   "anchorMonth",
@@ -617,6 +627,7 @@ export async function setRuleActive(
         scheduleType: rule.scheduleType,
         daysOfWeek: rule.daysOfWeek,
         dayOfMonth: rule.dayOfMonth,
+        daysAfterPeriodEnd: rule.daysAfterPeriodEnd,
         weekday: rule.weekday,
         weekOfMonth: rule.weekOfMonth,
         anchorMonth: rule.anchorMonth,

@@ -33,6 +33,7 @@ import {
 
 const base: WizardAnswers = {
   legalName: 'Test Co',
+  industry: 'Web development',
   engagementType: 'bookkeeping',
   quickbooksStatus: 'existing',
   // K5 (C10): the record-deposits card is required for bookkeeping - the
@@ -50,7 +51,6 @@ describe('intake_order_matches_template (I1, plan §1)', () => {
       'engagement',
       'starting',
       'balance',
-      'real-estate',
       'income',
       'reporting',
       'services',
@@ -107,8 +107,7 @@ describe('branch map', () => {
     expect(ids).toContain('entity')
     expect(ids).toContain('engagement')
     expect(ids).toContain('software')
-    // Real estate renders for every engagement (owner walkthrough).
-    expect(ids).toContain('real-estate')
+    expect(ids).not.toContain('real-estate')
     expect(ids).toContain('recurring')
     expect(ids).not.toContain('balance')
     expect(ids).not.toContain('income')
@@ -173,23 +172,30 @@ describe('branch map', () => {
     }
   })
 
-  it('the real-estate chapter progressively reveals its grouped questions on one wizard screen', () => {
+  it('gates real estate by industry and keeps per-property setup on one card', () => {
+    expect(chapterIds(base)).not.toContain('real-estate')
     const chapter = CHAPTERS.find((c) => c.id === 'real-estate')!
-    const no = visibleQuestions(chapter, { ...base, isRealEstateClient: false }).map((q) => q.id)
-    expect(no).toEqual(['re-yes'])
-    const yes = visibleQuestions(chapter, { ...base, isRealEstateClient: true }).map((q) => q.id)
-    expect(yes).toEqual(['re-yes', 're-count'])
-    const counted = visibleQuestions(chapter, { ...base, isRealEstateClient: true, propertyCount: 2 }).map((q) => q.id)
-    expect(counted).toEqual(['re-yes', 're-count', 're-types'])
-    const typed = visibleQuestions(chapter, { ...base, isRealEstateClient: true, propertyCount: 2, propertyTypes: ['land'] }).map((q) => q.id)
-    expect(typed).toEqual(['re-yes', 're-count', 're-types', 're-depreciation'])
-    const cards = flattenScreens({ ...base, isRealEstateClient: true, propertyCount: 2, propertyTypes: ['land'] })
-    expect(cards.filter((card) => card.kind === 'question' && card.chapterId === 'real-estate')).toEqual([
-      { kind: 'question', chapterId: 'real-estate', questionId: 're-yes' },
-    ])
-    // Project engagements get the chapter too.
-    const project = visibleQuestions(chapter, { ...base, engagementType: 'project', isRealEstateClient: true }).map((q) => q.id)
-    expect(project).toContain('re-count')
+    const realEstateAnswers: WizardAnswers = {
+      ...base,
+      industry: 'Real Estate',
+      isRealEstateClient: true,
+      realEstateProperties: [{
+        name: 'Multi-family 1',
+        propertyType: 'multi_family',
+        assetBreakdown: ['building_value', 'appliances', 'depreciation'],
+      }],
+    }
+    expect(chapterIds(realEstateAnswers)).toContain('real-estate')
+    expect(visibleQuestions(chapter, realEstateAnswers).map((q) => q.id)).toEqual(['re-yes'])
+    expect(flattenScreens(realEstateAnswers).filter(
+      (card) => card.kind === 'question' && card.chapterId === 'real-estate',
+    )).toEqual([{ kind: 'question', chapterId: 'real-estate', questionId: 're-yes' }])
+    expect(chapterIds({ ...realEstateAnswers, engagementType: 'project' })).toContain('real-estate')
+    expect(effectiveServiceKeys(realEstateAnswers)).toContain('class_tracking')
+    expect(effectiveServiceKeys({ ...realEstateAnswers, industry: 'Web development' })).not.toContain('class_tracking')
+    const q = findQuestion('real-estate', 're-yes')!
+    expect(q.title).toBe('Do you need to track income, expenses, and assets by property?')
+    expect(q.summarize(realEstateAnswers)).toContain('Multi-family 1 · Multi-family · Building, Appliances, Depreciation')
   })
 
   it('payroll questions only appear when they run payroll', () => {
@@ -218,7 +224,7 @@ describe('branch map', () => {
 
   it('keeps numeric, ordinal, and cadence options in their authored order', () => {
     const expectedDays = Array.from({ length: 31 }, (_, index) => String(index + 1))
-    const expectedMonthEndDays = [...expectedDays, '0']
+    const expectedMonthEndDays = [...expectedDays.slice(0, 28), '0']
     const payDates = findQuestion('income', 'payroll-pay-dates')!
     for (const key of ['payrollPeriodStart1', 'payrollPeriodStart2']) {
       expect(payDates.fields?.find((field) => field.key === key)?.options?.map((option) => option.value)).toEqual(expectedDays)
@@ -234,6 +240,48 @@ describe('branch map', () => {
     ])
     expect(findQuestion('reporting', 'close-tier')?.options?.map((option) => option.value)).toEqual(['5', '10', '15', 'other'])
     expect(findQuestion('income', 'payment-methods')?.optionOrder).toBe('alphabetical')
+  })
+
+  it('normalizes legacy payroll end and pay dates without changing period starts', () => {
+    const payDates = findQuestion('income', 'payroll-pay-dates')!
+    const patch = payDates.apply(
+      { ...base, hasPayroll: true, payrollFrequency: 'monthly' },
+      {
+        payrollFrequency: 'monthly',
+        payrollPeriodStart1: 31,
+        payrollPeriodEnd1: 31,
+        payrollPayDate1: 30,
+      },
+    )
+    expect(patch.payrollPeriods).toEqual([{ startDay: 31, endDay: 0, payDay: 0 }])
+    expect(patch.payrollPayDates).toEqual([0])
+  })
+
+  it('rebinds close-linked routines and preserves custom dates and weekly work', () => {
+    const initial: WizardAnswers = {
+      ...base,
+      monthlyCloseTier: '5',
+      closeDeadlineChoice: '5',
+      closeDeadlineDaysAfterEnd: 5,
+      hasPayroll: true,
+      payrollProvider: 'Gusto',
+      payrollFrequency: 'monthly',
+      payrollSelfProcessed: true,
+      recordDeposits: true,
+      routineSchedule: {
+        categorize_transactions: { bucket: 'monthly', order: 0, dayOfMonth: 5 },
+        client_questions: { bucket: 'monthly', order: 2, dayOfMonth: 5 },
+        send_reports: { bucket: 'monthly', order: 3, dayOfMonth: 22, followClose: false },
+        'payroll-handling': { bucket: 'monthly', order: 1, dayOfMonth: 5 },
+        'record-deposits': { bucket: 'weekly', order: 0, weekdays: [5], everyNWeeks: 1 },
+      },
+    }
+    const patch = findQuestion('reporting', 'close-tier')!.apply(initial, '10')
+    expect(patch.routineSchedule?.categorize_transactions).toMatchObject({ dayOfMonth: 10, followClose: true })
+    expect(patch.routineSchedule?.client_questions).toMatchObject({ dayOfMonth: 10, followClose: true })
+    expect(patch.routineSchedule?.['payroll-handling']).toMatchObject({ dayOfMonth: 10, followClose: true })
+    expect(patch.routineSchedule?.send_reports).toMatchObject({ dayOfMonth: 22, followClose: false })
+    expect(patch.routineSchedule?.['record-deposits']).toEqual(initial.routineSchedule?.['record-deposits'])
   })
 
   it('adds the business-income-to-personal review at the client close cadence', () => {
@@ -609,6 +657,7 @@ describe('firstUnansweredScreen (resume)', () => {
   it('resumes on the real-estate chapter when only that answer is missing', () => {
     const nearlyFull: WizardAnswers = {
       ...base,
+      industry: 'Real Estate',
       contacts: [{ firstName: 'Wren', isPrimary: true }],
       taxStructure: 'LLC',
       llcSubclass: 'llc_sml',
@@ -849,14 +898,13 @@ describe('J3 routine scheduler (meeting #3, R1-R5, 00:39:26-00:54:05)', () => {
     // K5 (E3/E9): the annual tax checklist lands before Send Reports, which
     // is always last.
     expect(keys[keys.length - 1]).toBe('send_reports')
-    // R5: monthly clients default to the close tier day (client questions
-    // keep their 25th-of-the-month touchpoint), in bucket order 0..3.
+    // R5: all four close routines default to the selected close target.
     expect(
       tasks.slice(0, 4).map((t) => [t.defaultEntry.bucket, t.defaultEntry.dayOfMonth, t.defaultEntry.order]),
     ).toEqual([
       ['monthly', 10, 0],
       ['monthly', 10, 1],
-      ['monthly', 25, 2],
+      ['monthly', 10, 2],
       // K5 (E9): the annual tax checklist rides the annual bucket (order is
       // bucket-scoped, so it's 0 there).
       ['annual', undefined, 0],
@@ -1416,46 +1464,21 @@ describe('online_access_checklist_pulls_statement_accounts (I3, plan §1 screen 
     ])
   })
 
-  it('the access chapter appears between income and reporting only when a statement account exists', () => {
-    expect(chapterIds(withAccounts)).toEqual([
-      'contact',
-      'entity',
-      'engagement',
-      'starting',
-      'balance',
-      'real-estate',
-      'income',
-      'access',
-      'reporting',
-      'services',
-      'software',
-      'recurring',
+  it('has no standalone online-access chapter or checklist question', () => {
+    expect(chapterIds(withAccounts)).not.toContain('access')
+    expect(findQuestion('access', 'online-access')).toBeUndefined()
+  })
+
+  it('reads the account-form access flags for the balance-sheet summary', () => {
+    const on: WizardAnswers = {
+      ...withAccounts,
+      checkingAccounts: [{ ...withAccounts.checkingAccounts![0], grantLoginAccess: true }],
+      savingsAccounts: [{ ...withAccounts.savingsAccounts![0], grantLoginAccess: true }],
+    }
+    expect(statementAccountRefs(on).filter((ref) => ref.item.grantLoginAccess === true).map((ref) => ref.item.name)).toEqual([
+      'Operating',
+      'Reserve',
     ])
-    expect(chapterIds(base)).not.toContain('access')
-  })
-
-  it('checking a card sets grantLoginAccess on its account entry; non-statement accounts are never touched', () => {
-    const q = findQuestion('access', 'online-access')!
-    const [first] = statementAccountRefs(withAccounts)
-    const next: WizardAnswers = { ...withAccounts, ...q.apply(withAccounts, [first.key]) }
-    expect(next.checkingAccounts?.[0]?.grantLoginAccess).toBe(true)
-    expect(next.savingsAccounts?.[0]?.grantLoginAccess).toBe(false)
-    // Owner-declared loan and bill-of-sale vehicle keep their entries untouched.
-    expect(next.loanAccounts?.[1]?.grantLoginAccess).toBeUndefined()
-    expect(next.vehicleAssets?.[0]?.grantLoginAccess).toBeUndefined()
-    // The checklist reads the flags back.
-    expect(q.get(next)).toEqual([first.key])
-    // Unchecking flips the flag back to false (not undefined - it persists).
-    const off: WizardAnswers = { ...next, ...q.apply(next, []) }
-    expect(off.checkingAccounts?.[0]?.grantLoginAccess).toBe(false)
-  })
-
-  it('the review lists every account tagged for online access', () => {
-    const q = findQuestion('access', 'online-access')!
-    expect(q.summarize(withAccounts)).toBe('No online access selected - all manual')
-    const two = statementAccountRefs(withAccounts).slice(0, 2).map((r) => r.key)
-    const on: WizardAnswers = { ...withAccounts, ...q.apply(withAccounts, two) }
-    expect(q.summarize(on)).toBe('• Operating\n• Reserve')
   })
 })
 
@@ -1729,7 +1752,7 @@ describe('account_label_is_bank_type_last4 (J1, D1/D2)', () => {
     // The conversion gate owns the mandatory side (server k7-conversion-gate.test.ts).
   })
 
-  it('the online-access checklist label follows the standard', () => {
+  it('the online-access summary label follows the bank-type-last4 standard', () => {
     const withAccounts: WizardAnswers = {
       ...base,
       checkingAccounts: [
@@ -1742,11 +1765,8 @@ describe('account_label_is_bank_type_last4 (J1, D1/D2)', () => {
         },
       ],
     }
-    const q = findQuestion('access', 'online-access')!
-    const options = q.dynamicOptions!(withAccounts)
-    expect(options[0].label).toBe('Chase Checking · 4411')
-    // No redundant "type · bank" sub once the label carries it.
-    expect(options[0].sub).toBeUndefined()
+    const [ref] = statementAccountRefs(withAccounts)
+    expect(accountLabel(ref.item)).toBe('Chase Checking · 4411')
   })
 })
 

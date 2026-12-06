@@ -50,6 +50,7 @@ import {
   ASSET_TYPE_LABELS,
   deriveRoutineTasks,
   PROOF_CATEGORY_LABELS,
+  statementAccountRefs,
   visibleChapters,
   visibleQuestions,
   type ChapterDef,
@@ -260,6 +261,7 @@ function ReviewAccounts({
   // L5 (J3): the equity accounts conversion will seed, straight from the
   // intake answers; null when the equity question was never answered.
   const equityPlan = equitySeedPlan(answers)
+  const onlineAccounts = statementAccountRefs(answers).filter((ref) => ref.item.grantLoginAccess === true)
   if (accounts.length === 0 && !equityPlan) return null
   const groups = new Map<string, IntakeAccountInput[]>()
   for (const a of accounts) {
@@ -398,6 +400,31 @@ function ReviewAccounts({
           </div>
         )
       })}
+      {onlineAccounts.length > 0 && (
+        <section className="border-t border-border pt-3" data-testid="online-access-summary" aria-labelledby="online-access-summary-title">
+          <h3 id="online-access-summary-title" className="text-sm font-semibold text-foreground">Online access</h3>
+          <ul className="mt-2 space-y-2">
+            {onlineAccounts.map((ref) => {
+              const type = ref.item.accountType ?? 'other'
+              return (
+                <li key={ref.key} className="flex items-start gap-3" data-testid={`online-access-${ref.key}`}>
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words text-sm font-medium text-foreground">{accountLabel(ref.item)}</p>
+                    <p className="text-xs text-muted-foreground">{ACCOUNT_TYPE_LABELS[type] ?? type}</p>
+                  </div>
+                  {editable && (
+                    <RowEditButton
+                      label={`${accountLabel(ref.item)} online access`}
+                      testid={`edit-online-access-${ref.key}`}
+                      onClick={() => onEdit('balance', ACCOUNT_GROUP_QUESTION[type] ?? 'checking-accounts')}
+                    />
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }
@@ -785,6 +812,66 @@ function StaticPrice({
   )
 }
 
+function EstimatedFilingsControl({
+  value,
+  editable,
+  onChange,
+}: {
+  value: number | null | undefined
+  editable: boolean
+  onChange: (count: number) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState('')
+  if (editing) {
+    const valid = /^\d{1,3}$/.test(text) && Number(text) <= 999
+    return (
+      <form
+        className="mb-3 flex flex-wrap items-center gap-2 text-xs text-foreground"
+        data-testid="estimated-filings"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!valid) return
+          onChange(Number(text))
+          setEditing(false)
+        }}
+      >
+        <label htmlFor="estimated-filings-input" className="font-medium">Estimated 1099 filings</label>
+        <input
+          id="estimated-filings-input"
+          data-testid="estimated-filings-input"
+          className="tnum h-8 w-20 rounded-md border border-input bg-background px-2 text-right text-sm"
+          inputMode="numeric"
+          value={text}
+          autoFocus
+          onChange={(event) => setText(event.target.value.replace(/\D/g, '').slice(0, 3))}
+        />
+        <Button type="submit" size="sm" disabled={!valid} data-testid="save-estimated-filings">Save</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+      </form>
+    )
+  }
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-foreground" data-testid="estimated-filings">
+      <span>Estimated 1099 filings: <strong className="tnum">{value ?? 0}</strong></span>
+      {editable && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-testid="edit-estimated-filings"
+          onClick={() => {
+            setText(String(value ?? 0))
+            setEditing(true)
+          }}
+        >
+          Edit filings
+        </Button>
+      )}
+    </div>
+  )
+}
+
 function EstimateSection({
   quote,
   answers,
@@ -917,10 +1004,10 @@ function EstimateSection({
       )}
 
       {estimate.groups.length > 0 && (
-        <div className="divide-y divide-border px-4" data-testid="estimate-recurring">
+        <div className="space-y-3 px-4 py-3" data-testid="estimate-recurring">
           {estimate.groups.map((group) => (
-            <div key={group.bucket} className="py-2.5" data-testid={`estimate-bucket-${group.bucket}`}>
-              <p className="flex items-baseline justify-between gap-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <div key={group.bucket} className="rounded-lg bg-status-on-track-bg/30 px-4 py-3" data-testid={`estimate-bucket-${group.bucket}`}>
+              <div className="flex items-baseline justify-between gap-3 text-xs font-semibold uppercase tracking-wider text-foreground">
                 {ROUTINE_BUCKET_LABELS[group.bucket]}
                 <span className="tnum font-normal normal-case tracking-normal" data-testid={`estimate-bucket-total-${group.bucket}`}>
                   {/* L4 (G2): cadence buckets total at their own cadence -
@@ -931,7 +1018,14 @@ function EstimateSection({
                       ? `${formatMoney(group.perYear)}/yr`
                       : `${formatMoney(group.perMonth)}/mo`}
                 </span>
-              </p>
+              </div>
+              {group.bucket === 'annual' && group.lines.some((view) => view.key.startsWith('1099_')) && (
+                <EstimatedFilingsControl
+                  value={answers.estimated1099Count}
+                  editable={priceEditable && onCustomWork != null}
+                  onChange={(count) => onCustomWork?.({ estimated1099Count: count })}
+                />
+              )}
               <ul className="mt-1 divide-y divide-border/60">
                 {group.lines.map((view) => (
                   <EstimateLineRow
@@ -967,7 +1061,7 @@ function EstimateSection({
           per-period priced lines, split by year or quarter. */}
       {estimate.retroItems.length > 0 && (
         <div className="border-t border-border px-4 py-2.5" data-testid="estimate-retro">
-          <p className="flex items-baseline justify-between gap-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             <span>
               Retroactive cleanup
               {/* L4 (G5): year/quarter split toggle. */}
@@ -1014,7 +1108,7 @@ function EstimateSection({
             <span className="tnum font-normal normal-case tracking-normal" data-testid="retro-total">
               {formatMoney(estimate.retroTotal)}
             </span>
-          </p>
+          </div>
           <ul className="mt-1 divide-y divide-border/60">
             {estimate.retroItems.map((item) => (
               <li key={item.key} className="group py-2" data-testid={`retro-${item.key}`}>
@@ -1049,6 +1143,19 @@ function EstimateSection({
                       .map((p) => `${p.label}: ${p.months} month${p.months === 1 ? '' : 's'}`)
                       .join(' · ')}
                   </p>
+                )}
+                {item.components && item.components.length > 0 && (
+                  <ul className="mt-3 space-y-2 rounded-md bg-muted/50 p-3" data-testid={`retro-components-${item.key}`} aria-label={`${item.name} service breakdown`}>
+                    {item.components.map((component) => (
+                      <li key={component.key} data-testid={`retro-component-${item.key}-${component.key}`} data-amount={component.amount}>
+                        <div className="flex items-start justify-between gap-3">
+                          <span className="min-w-0 text-xs font-medium text-foreground">{component.name}</span>
+                          <span className="tnum shrink-0 text-xs text-foreground">{formatMoney(component.amount)}</span>
+                        </div>
+                        <p className="mt-0.5 break-words text-[11px] text-muted-foreground">{component.detail}</p>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </li>
             ))}
@@ -1257,7 +1364,10 @@ function SectionBody({
         .map(({ q, text }) => (
           <div key={q.id} className="group flex flex-col gap-1 py-2.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
             <dt className="min-w-0 text-xs text-muted-foreground">{q.title}</dt>
-            <dd className="flex w-full min-w-0 items-baseline gap-1.5 break-words text-left text-sm text-foreground [&_span]:min-w-0 sm:w-auto sm:flex-1 sm:text-right">
+            <dd className={cn(
+              'flex w-full min-w-0 gap-1.5 break-words text-left text-sm text-foreground [&_span]:min-w-0 sm:w-auto sm:flex-1',
+              text.includes('\n') ? 'items-start sm:text-left' : 'items-baseline sm:text-right',
+            )}>
               {/* L5 (J1, 10_06 01:07:49): the EIN masks password-style with a
                   hide/unhide toggle - "we can verify what that is." */}
               {q.id === 'tax-id' && typeof answers.taxId === 'string' && answers.taxId.trim() !== '' ? (
@@ -1299,12 +1409,12 @@ function ReviewList({ text, questionId }: { text: string; questionId?: string })
   if (!text.includes('\n')) return <span>{text}</span>
   return (
     <div className="space-y-2">
-      {text.split(/\n{2,}/).map((chunk, index) => {
+      {text.split(/\n{2,}/).filter((chunk) => chunk.trim()).map((chunk, index) => {
         const prose = chunk.split('\n').filter((line) => !line.trimStart().startsWith('•'))
         const items = chunk.split('\n').filter((line) => line.trimStart().startsWith('•'))
         return (
           <div key={index}>
-            {prose.length > 0 && <p>{prose.join('\n')}</p>}
+            {prose.length > 0 && <p className="whitespace-pre-line">{prose.join('\n')}</p>}
             {items.length > 0 && (
               <ul className="space-y-1">
                 {items.map((item, itemIndex) => (

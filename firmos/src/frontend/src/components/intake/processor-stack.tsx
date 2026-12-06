@@ -108,6 +108,20 @@ export function ProcessorStackScreen({
 
   return (
     <div className="space-y-4">
+      <SearchSelect
+        multiple
+        ariaLabel="Merchant processors"
+        options={rows.map((row) => ({ id: String(row.id), label: row.name, testid: row.name, data: row }))}
+        values={selectedValues}
+        onChange={changeSelection}
+        onAdd={addProcessor}
+        onRename={renameProcessor}
+        addLabel={(query) => (query ? `Add "${query}" as a new processor` : 'Add processor…')}
+        placeholder="Search or select processors…"
+        emptyMessage="No processors match."
+        testidPrefix="processor"
+      />
+
       {q.merchantReconcile && (
         <label className="block text-sm font-medium text-foreground">
           Should we reconcile the merchant accounts?
@@ -126,20 +140,6 @@ export function ProcessorStackScreen({
           </NativeSelect>
         </label>
       )}
-
-      <SearchSelect
-        multiple
-        ariaLabel="Merchant processors"
-        options={rows.map((row) => ({ id: String(row.id), label: row.name, testid: row.name, data: row }))}
-        values={selectedValues}
-        onChange={changeSelection}
-        onAdd={addProcessor}
-        onRename={renameProcessor}
-        addLabel={(query) => (query ? `Add "${query}" as a new processor` : 'Add processor…')}
-        placeholder="Search or select processors…"
-        emptyMessage="No processors match."
-        testidPrefix="processor"
-      />
 
       {error && (
         <p className="text-sm font-medium text-status-overdue" role="alert">
