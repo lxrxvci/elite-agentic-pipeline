@@ -25,6 +25,7 @@ function Services({ onAdvance }: { onAdvance: () => void }) {
 describe('payroll period schedules', () => {
   it('stores two searchable day rows with optional period boundaries', () => {
     const q = findQuestion('income', 'payroll-pay-dates')!
+    expect(q.fields?.filter((field) => field.kind === 'select').every((field) => field.optionOrder === 'source')).toBe(true)
     const fields = q.fieldsValue!({
       payrollFrequency: 'semi_monthly',
       payrollPayDates: [1, 15],

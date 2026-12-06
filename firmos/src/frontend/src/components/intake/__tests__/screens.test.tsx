@@ -828,6 +828,20 @@ describe('contact_picker_never_duplicates_a_person - UI half (J1, C5)', () => {
     expect(answersNow().contacts).toHaveLength(2)
     expect(answersNow().contacts?.[1].contactId).toBe(56)
   })
+
+  it('alphabetizes contact recommendations by their visible names', async () => {
+    const search = vi.fn(async () => ({
+      contacts: [WREN_HIT.contacts[0], CPA_HIT.contacts[0]],
+      clients: [],
+    }))
+    render(<Harness q={findQuestion('entity', 'contacts')!} initial={{}} contactSearch={search} />)
+    fireEvent.click(screen.getByTestId('contact-picker-input'))
+    await screen.findByTestId('contact-picker-option-contact-55', undefined, { timeout: 2000 })
+    const options = within(screen.getByTestId('contact-picker-listbox')).getAllByRole('option')
+    expect(options).toHaveLength(3)
+    expect(options[1]).toHaveTextContent('Cascade Tax Group')
+    expect(options[2]).toHaveTextContent('Wren Okafor')
+  })
 })
 
 describe('CPA card is picker-first (J1, C6)', () => {

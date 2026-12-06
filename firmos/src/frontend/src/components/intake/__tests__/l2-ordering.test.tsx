@@ -61,4 +61,18 @@ describe('L2/B4: ordering rules', () => {
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toEqual([...rows].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())))
   })
+
+  it('protects answer labels from collapsing beside long qualifying reasons', () => {
+    const answers = {
+      engagementType: 'bookkeeping',
+      includeMerchantReconciliation: true,
+      merchantAccounts: ['Toast', 'Stripe', 'PayPal', 'Becker Card Processing'].map((name) => ({ name, processor: name })),
+    } as unknown as WizardAnswers
+    render(
+      <ServicesScreen q={findQuestion('services', 'services')!} values={[]} answers={answers} onCommit={() => {}} onAdvance={() => {}} />,
+    )
+    const label = screen.getByText('Merchant reconciliation', { exact: true })
+    expect(label).toHaveClass('sm:min-w-40')
+    expect(label.nextElementSibling).toHaveClass('sm:flex-1')
+  })
 })

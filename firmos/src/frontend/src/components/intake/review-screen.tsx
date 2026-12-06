@@ -594,6 +594,7 @@ function EstimateLineRow({
                 <NativeSelect
                   aria-label={`Weekday for ${view.name}`}
                   data-testid={`calc-weekday-${view.key}`}
+                  optionOrder="source"
                   value={(cfg.calcWeekdays ?? [5])[0]}
                   onChange={(e) => onLineBilling!(view.key, { calcWeekdays: [Number(e.target.value)] })}
                   className="rounded border-border px-1 py-0.5 text-xs"
@@ -688,6 +689,7 @@ function EstimateLineRow({
               <NativeSelect
                 aria-label={`Billing month for ${view.name}`}
                 data-testid={`bill-month-${view.key}`}
+                optionOrder="source"
                 value={cfg.billMonth ?? ''}
                 onChange={(e) =>
                   onLineBilling!(view.key, { billMonth: e.target.value === '' ? null : Number(e.target.value) })

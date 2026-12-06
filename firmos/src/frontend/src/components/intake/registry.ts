@@ -2959,23 +2959,23 @@ export const CHAPTERS: ChapterDef[] = [
         when: (a) => hasPayroll(a) && ['weekly', 'biweekly', 'semi_monthly', 'monthly'].includes(String(a.payrollFrequency)),
         fields: [
           {
-            key: 'payrollPayWeekday', label: 'Pay day of the week', kind: 'select', required: true,
+            key: 'payrollPayWeekday', label: 'Pay day of the week', kind: 'select', optionOrder: 'source', required: true,
             options: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((label, value) => ({ value: String(value), label })),
             visibleIf: (v) => v.payrollFrequency === 'weekly' || v.payrollFrequency === 'biweekly',
           },
           ...([1, 2] as const).flatMap((row) => [
             {
-              key: `payrollPeriodStart${row}`, label: 'Period start (optional)', kind: 'select' as const,
+              key: `payrollPeriodStart${row}`, label: 'Period start (optional)', kind: 'select' as const, optionOrder: 'source' as const,
               options: PAYROLL_DAY_OPTIONS, rowGroup: `Day ${row}`,
               visibleIf: (v: Record<string, unknown>) => v.payrollFrequency === 'semi_monthly' || (row === 1 && v.payrollFrequency === 'monthly'),
             },
             {
-              key: `payrollPeriodEnd${row}`, label: 'Period end (optional)', kind: 'select' as const,
+              key: `payrollPeriodEnd${row}`, label: 'Period end (optional)', kind: 'select' as const, optionOrder: 'source' as const,
               options: PAYROLL_MONTH_END_OPTIONS, rowGroup: `Day ${row}`,
               visibleIf: (v: Record<string, unknown>) => v.payrollFrequency === 'semi_monthly' || (row === 1 && v.payrollFrequency === 'monthly'),
             },
             {
-              key: `payrollPayDate${row}`, label: row === 1 ? 'First pay date of the month (optional)' : 'Second pay date (optional)', kind: 'select' as const,
+              key: `payrollPayDate${row}`, label: row === 1 ? 'First pay date of the month (optional)' : 'Second pay date (optional)', kind: 'select' as const, optionOrder: 'source' as const,
               options: PAYROLL_MONTH_END_OPTIONS, rowGroup: `Day ${row}`,
               visibleIf: (v: Record<string, unknown>) => v.payrollFrequency === 'semi_monthly' || (row === 1 && v.payrollFrequency === 'monthly'),
             },

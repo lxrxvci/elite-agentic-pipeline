@@ -1204,7 +1204,7 @@ export function WorkstationQueue({
       <div className="flex flex-wrap items-center gap-2">
         <SearchSelect
           multiple
-          optionOrder="source"
+          optionOrder="alphabetical"
           inputRef={searchRef}
           ariaLabel="Search work items"
           options={openCards.map((card) => ({

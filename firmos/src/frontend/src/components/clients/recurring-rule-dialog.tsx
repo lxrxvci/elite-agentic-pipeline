@@ -433,6 +433,7 @@ export function RecurringRuleDialog({
                   <div className="space-y-1.5">
                     <Label htmlFor="rule-week-of-month">Week</Label>
                     <Select
+                      optionOrder="source"
                       value={form.weekOfMonth}
                       onValueChange={(v) => patch({ weekOfMonth: v })}
                     >
@@ -450,7 +451,7 @@ export function RecurringRuleDialog({
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="rule-weekday">Weekday</Label>
-                    <Select value={form.weekday} onValueChange={(v) => patch({ weekday: v })}>
+                    <Select optionOrder="source" value={form.weekday} onValueChange={(v) => patch({ weekday: v })}>
                       <SelectTrigger id="rule-weekday" className="h-9">
                         <SelectValue />
                       </SelectTrigger>
@@ -472,6 +473,7 @@ export function RecurringRuleDialog({
             <div className="space-y-1.5">
               <Label htmlFor="rule-anchor-month">Runs from</Label>
               <Select
+                optionOrder="source"
                 value={form.anchorMonth}
                 onValueChange={(v) => patch({ anchorMonth: v })}
               >

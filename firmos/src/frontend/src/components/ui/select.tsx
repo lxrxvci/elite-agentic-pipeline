@@ -37,7 +37,7 @@ interface SelectRootProps {
   optionOrder?: 'alphabetical' | 'source'
 }
 
-function Select({ children, value, defaultValue, onValueChange, disabled, onOpenChange, optionOrder = 'source' }: SelectRootProps) {
+function Select({ children, value, defaultValue, onValueChange, disabled, onOpenChange, optionOrder = 'alphabetical' }: SelectRootProps) {
   const [uncontrolledValue, setUncontrolledValue] = React.useState(defaultValue)
   const [options, setOptions] = React.useState<RegisteredOption[]>([])
   const [placeholder, setPlaceholder] = React.useState<string>()
