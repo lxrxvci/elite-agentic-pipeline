@@ -202,7 +202,7 @@ test('December 3 visual evidence: intake, schedules, review, and pricing', async
     await page.getByTestId('add-another').click()
     await expect(page.getByTestId('duplicate-contact-choice')).toBeVisible({ timeout: 15_000 })
     await shot(page, '02-duplicate-contact-link-or-create-distinct')
-    await page.getByRole('button', { name: 'Use this contact' }).click()
+    await page.getByRole('button', { name: 'Merge with existing contact' }).click()
 
     await jump(page, 'entity', 'referral')
     await page.getByTestId('question-referral-input').click()
