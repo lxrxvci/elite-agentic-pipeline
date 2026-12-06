@@ -97,6 +97,7 @@ function WorkDayField({
       <dd className="mt-0.5 text-sm text-foreground">
         {canEdit ? (
           <Select
+            optionOrder="source"
             value={workDay == null ? 'none' : String(workDay)}
             onValueChange={(v) => void change(v)}
             disabled={pending}

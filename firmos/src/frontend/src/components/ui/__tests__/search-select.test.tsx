@@ -111,6 +111,19 @@ describe('SearchSelect', () => {
     ])
   })
 
+  it('keeps numeric date labels in natural order when alphabetizing', () => {
+    render(
+      <SearchSelect
+        ariaLabel="Close day"
+        options={['10', '2', '1'].map((day) => ({ id: day, label: day, data: day }))}
+        value={null}
+        onChange={() => {}}
+      />,
+    )
+    fireEvent.click(screen.getByRole('combobox', { name: 'Close day' }))
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['1', '2', '10'])
+  })
+
   it('keeps multi-select open with independent checked state', () => {
     function MultiHarness() {
       const [values, setValues] = useState<string[]>([])

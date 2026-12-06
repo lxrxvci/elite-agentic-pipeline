@@ -141,7 +141,7 @@ export function SearchSelect<T>(props: SearchSelectProps<T>) {
     const first = filtered.filter((option) => option.pin === 'first')
     const middle = filtered.filter((option) => option.pin == null)
     const last = filtered.filter((option) => option.pin === 'last')
-    if (optionOrder === 'alphabetical') middle.sort((a, b) => a.label.localeCompare(b.label))
+    if (optionOrder === 'alphabetical') middle.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }))
     return [...first, ...middle, ...last]
   }, [options, query, optionOrder])
 

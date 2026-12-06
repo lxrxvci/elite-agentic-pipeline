@@ -39,7 +39,7 @@ export function NativeSelect({
   onChange,
   disabled,
   id,
-  optionOrder = 'source',
+  optionOrder = 'alphabetical',
   ...props
 }: React.SelectHTMLAttributes<HTMLSelectElement> & {
   wrapperClassName?: string

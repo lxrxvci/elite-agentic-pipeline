@@ -291,6 +291,7 @@ function ScheduleControls({
           <NativeSelect
             aria-label={`Day of the month for ${task.title}`}
             data-testid={`day-of-month-${task.key}`}
+            optionOrder="source"
             className={cn('h-9', selectedDay === tierDay && 'border-firm-brand bg-accent text-accent-foreground')}
             value={selectedDay}
             onChange={(event) => onPatch({ dayOfMonth: Number(event.target.value) })}

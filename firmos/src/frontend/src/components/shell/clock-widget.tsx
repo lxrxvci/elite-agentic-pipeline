@@ -593,7 +593,7 @@ export function ClockWidget({
               startClientTimer(option.data)
               setClientMenuOpen(false)
             }}
-            optionOrder="source"
+            optionOrder="alphabetical"
             disabled={busy}
             loading={clients == null}
             placeholder="Search clients…"

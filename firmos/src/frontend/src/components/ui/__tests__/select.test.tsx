@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '../select'
 describe('Select ordering', () => {
   it('preserves authored chronological order', () => {
     render(
-      <Select value="" onValueChange={() => {}}>
+      <Select optionOrder="source" value="" onValueChange={() => {}}>
         <SelectTrigger aria-label="Week of month" />
         <SelectContent>
           <SelectItem value="1">First</SelectItem>
@@ -27,9 +27,9 @@ describe('Select ordering', () => {
     ])
   })
 
-  it('alphabetizes catalogs while keeping the all-choice sentinel first', () => {
+  it('alphabetizes by default while keeping the all-choice sentinel first', () => {
     render(
-      <Select optionOrder="alphabetical" value="" onValueChange={() => {}}>
+      <Select value="" onValueChange={() => {}}>
         <SelectTrigger aria-label="Staff" />
         <SelectContent>
           <SelectItem value="z">Zulu</SelectItem>

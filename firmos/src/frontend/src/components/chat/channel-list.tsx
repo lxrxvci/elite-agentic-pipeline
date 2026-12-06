@@ -110,7 +110,7 @@ export function ChannelList({
       <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
         <SearchSelect
           ariaLabel="Search conversations"
-          optionOrder="source"
+          optionOrder="alphabetical"
           options={channels.map((channel) => ({
             id: String(channel.id),
             label: displayChannelName(channel),

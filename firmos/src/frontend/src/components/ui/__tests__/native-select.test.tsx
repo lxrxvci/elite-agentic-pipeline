@@ -27,12 +27,28 @@ describe('NativeSelect', () => {
   it('preserves authored numeric order through the shared control', () => {
     const days = Array.from({ length: 31 }, (_, index) => String(index + 1))
     render(
-      <NativeSelect aria-label="Period start" value="" onChange={() => {}}>
+      <NativeSelect aria-label="Period start" optionOrder="source" value="" onChange={() => {}}>
         <option value="">Select…</option>
         {days.map((day) => <option key={day} value={day}>{day}</option>)}
       </NativeSelect>,
     )
     fireEvent.click(screen.getByRole('combobox', { name: 'Period start' }))
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Select…', ...days])
+  })
+
+  it('alphabetizes by default while keeping the blank choice first', () => {
+    render(
+      <NativeSelect aria-label="Staff" value="" onChange={() => {}}>
+        <option value="z">Zulu</option>
+        <option value="">All staff</option>
+        <option value="a">Alpha</option>
+      </NativeSelect>,
+    )
+    fireEvent.click(screen.getByRole('combobox', { name: 'Staff' }))
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'All staff',
+      'Alpha',
+      'Zulu',
+    ])
   })
 })

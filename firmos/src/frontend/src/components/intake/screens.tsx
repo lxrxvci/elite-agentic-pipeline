@@ -196,7 +196,7 @@ export function MultiChips({
   values,
   onToggle,
   onAdd,
-  optionOrder = 'source',
+  optionOrder = 'alphabetical',
 }: {
   options: NonNullable<QuestionDef['options']>
   values: string[]
@@ -1152,7 +1152,7 @@ function FieldInput({  def,
       <NativeSelect
         aria-label={def.label}
         className="h-10"
-        optionOrder={def.optionOrder ?? 'source'}
+        optionOrder={def.optionOrder ?? 'alphabetical'}
         value={String(value ?? '')}
         onChange={(e) => onChange(def.key, e.target.value || undefined)}
       >
@@ -2747,7 +2747,7 @@ export function QuestionScreen({
         {options.length > 2 ? (
           <SearchSelect
             ariaLabel={q.title}
-            optionOrder={q.optionOrder ?? 'source'}
+            optionOrder={q.optionOrder ?? 'alphabetical'}
             options={(customOn && !options.some((option) => option.value === CUSTOM_OTHER_VALUE)
               ? [...options, { value: CUSTOM_OTHER_VALUE, label: 'Other — type it' }]
               : options
@@ -2923,7 +2923,7 @@ export function QuestionScreen({
       <div className="space-y-4">
         <MultiChips
           options={options}
-          optionOrder={q.optionOrder ?? 'source'}
+          optionOrder={q.optionOrder ?? 'alphabetical'}
           values={values}
           onToggle={toggle}
           onAdd={q.optionsFromList && onAddOptionListValue ? addCustomOption : undefined}

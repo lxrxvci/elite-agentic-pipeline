@@ -110,7 +110,7 @@ export function ContactPicker({
   return (
     <SearchSelect
       ariaLabel={ariaLabel}
-      optionOrder="source"
+      optionOrder="alphabetical"
       options={options}
       value={null}
       onChange={(_id, option) => onPick(option.data)}
