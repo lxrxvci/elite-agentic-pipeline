@@ -536,6 +536,13 @@ describe('catchup_field_derived_from_start_date (I1, 00:33:42)', () => {
     })
     expect(bkStart.summarize({ ...base, bookkeepingStartDate: '2026-01-15' })).toBe('Jan 15, 2026')
   })
+
+  it('retro service exclusions round-trip through form_data', () => {
+    const patch = buildPatch({ ...base, retroExcludedServiceKeys: ['quickbooks_plus'] })
+    expect(patch.formData?.retroExcludedServiceKeys).toEqual(['quickbooks_plus'])
+    const restored = answersFromIntake({ formData: patch.formData } as unknown as IntakeRow)
+    expect(restored.retroExcludedServiceKeys).toEqual(['quickbooks_plus'])
+  })
 })
 
 describe('owner report-recipient flag (I1, 00:27:59)', () => {

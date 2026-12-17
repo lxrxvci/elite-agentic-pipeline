@@ -438,6 +438,7 @@ export function IntakeWizard({
         p: answers.payrollFrequency ?? null,
         a: allAccounts(answers),
         rx: answers.reconExcludedAccounts ?? [],
+        retro: answers.retroExcludedServiceKeys ?? [],
         property: [
           answers.realEstateProperties ?? null,
           answers.propertyCount ?? null,

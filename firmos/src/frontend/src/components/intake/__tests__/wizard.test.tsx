@@ -407,6 +407,37 @@ describe('final estimate on review', () => {
       )).toBe(true)
     }, { timeout: 3000 })
   })
+
+  it('requests a new server quote when a cleanup service is excluded', async () => {
+    const retroQuote: Quote = {
+      ...QUOTE,
+      retroactive: {
+        months: 7,
+        startMonth: { year: 2026, month: 1 },
+        perMonthRate: 190,
+        baseTotal: 1330,
+        discountPercent: null,
+        total: 1330,
+        components: [
+          { serviceKey: 'bank_feed_management', productName: 'Bank Feed Management', bucket: 'monthly', quantity: 1, unitPrice: 100, cycleNet: 100, monthlyRate: 100 },
+          { serviceKey: 'quickbooks_plus', productName: 'QuickBooks Plus (pass-through)', bucket: 'monthly', quantity: 1, unitPrice: 90, cycleNet: 90, monthlyRate: 90 },
+        ],
+      },
+    }
+    getQuote.mockImplementation(async () => ({ ok: true as const, data: retroQuote }))
+    const answers: WizardAnswers = {
+      ...completeAnswers,
+      serviceKeys: ['bank_feed_management', 'quickbooks_plus', 'retroactive_bookkeeping'],
+    }
+    renderWizard(answers, flattenScreens(answers).length - 1)
+    fireEvent.click(await screen.findByTestId('retro-services-toggle', undefined, { timeout: 3000 }))
+    fireEvent.click(screen.getByTestId('retro-service-quickbooks_plus'))
+    await waitFor(() => {
+      expect(getQuote.mock.calls.some((call) =>
+        ((call[0] as WizardAnswers).retroExcludedServiceKeys ?? []).includes('quickbooks_plus'),
+      )).toBe(true)
+    }, { timeout: 3000 })
+  })
 })
 
 describe('quote panel: QBO recommendation and priced retroactive', () => {

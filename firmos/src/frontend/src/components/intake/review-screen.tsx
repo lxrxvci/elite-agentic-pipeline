@@ -532,9 +532,11 @@ function EstimateLineRow({
           <PriceEditControl
             serviceKey={view.key}
             name={view.name}
-            cycleLabel={view.line.price_override != null && cfg.calcUnitPrice == null
-              ? lineCycleLabel(view.line, cycle)
-              : cfg.calcFrequency === 'annual'
+            cycleLabel={cfg.flatMonthly === true
+              ? 'per month'
+              : view.line.price_override != null && cfg.calcUnitPrice == null
+                ? lineCycleLabel(view.line, cycle)
+                : cfg.calcFrequency === 'annual'
                 ? 'per year'
                 : cfg.calcFrequency === 'quarterly'
                   ? 'per quarter'
@@ -909,7 +911,21 @@ function EstimateSection({
   // L4 (G5, 10_06 01:15:27): the retro block splits per YEAR (default) or
   // per quarter - "compartmentalized by year… or by whatever frequency."
   const [retroSplit, setRetroSplit] = useState<'year' | 'quarter'>('year')
+  const [retroServicesOpen, setRetroServicesOpen] = useState(false)
   const estimate = buildBucketedEstimate(quote, answers, retroSplit)
+  const retroComponents = quote.retroactive?.components ?? []
+  const excludedRetroServices = new Set(answers.retroExcludedServiceKeys ?? [])
+  const includedRetroServiceCount = retroComponents.filter((component) => !excludedRetroServices.has(component.serviceKey)).length
+  const retroFlatOverridden = quote.lines.some((line) => line.service_key === 'retroactive_bookkeeping' && line.price_override != null)
+  const toggleRetroService = (serviceKey: string, included: boolean) => {
+    const current = answers.retroExcludedServiceKeys ?? []
+    const next = included
+      ? current.filter((key) => key !== serviceKey)
+      : current.includes(serviceKey)
+        ? current
+        : [...current, serviceKey]
+    onCustomWork?.({ retroExcludedServiceKeys: next })
+  }
   // V5: breakdowns toggle independently of the section accordion (V2).
   const [openBreakdowns, setOpenBreakdowns] = useState<Record<string, boolean>>({})
   // D6: the retro bulk-discount input's local text (commits on blur/Enter).
@@ -1111,6 +1127,63 @@ function EstimateSection({
               {formatMoney(estimate.retroTotal)}
             </span>
           </div>
+          {retroComponents.length > 0 && (
+            <div className="mt-3 rounded-md bg-muted/50 px-3 py-2" data-testid="retro-service-selector">
+              <button
+                type="button"
+                aria-expanded={retroServicesOpen}
+                aria-controls="retro-service-options"
+                onClick={() => setRetroServicesOpen((open) => !open)}
+                className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-xs font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                data-testid="retro-services-toggle"
+              >
+                <span>Cleanup services</span>
+                <span className="flex items-center gap-2 text-muted-foreground">
+                  <span data-testid="retro-service-summary">{includedRetroServiceCount} of {retroComponents.length} services included</span>
+                  <ChevronDown className={cn('h-3.5 w-3.5', retroServicesOpen && 'rotate-180')} aria-hidden />
+                </span>
+              </button>
+              {retroServicesOpen && (
+                <div id="retro-service-options" className="pt-1">
+                  <p className="text-xs text-muted-foreground">Selections apply to every cleanup period.</p>
+                  {retroFlatOverridden && (
+                    <p className="mt-1 text-xs text-muted-foreground">Reset the flat cleanup price before changing included services.</p>
+                  )}
+                  <ul className="mt-1">
+                    {retroComponents.map((component) => {
+                      const included = !excludedRetroServices.has(component.serviceKey)
+                      const disabled = !priceEditable || !onCustomWork || retroFlatOverridden || (included && includedRetroServiceCount === 1)
+                      return (
+                        <li key={component.serviceKey}>
+                          <label className={cn('flex min-h-11 items-center gap-2 text-xs', disabled ? 'cursor-not-allowed' : 'cursor-pointer')}>
+                            <input
+                              type="checkbox"
+                              checked={included}
+                              disabled={disabled}
+                              onChange={() => toggleRetroService(component.serviceKey, !included)}
+                              aria-label={`Include ${component.productName} in retroactive cleanup`}
+                              data-testid={`retro-service-${component.serviceKey}`}
+                              className="h-4 w-4 shrink-0 accent-firm-brand focus-visible:outline-2 focus-visible:outline-ring"
+                            />
+                            <span className={cn('min-w-0', included ? 'text-foreground' : 'text-muted-foreground line-through')}>
+                              {component.productName}
+                            </span>
+                            <span className="tnum ml-auto shrink-0 pl-3 text-muted-foreground">{formatMoney(component.monthlyRate)}/mo</span>
+                          </label>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                  {includedRetroServiceCount === 1 && priceEditable && onCustomWork && !retroFlatOverridden && (
+                    <p className="pb-1 text-xs text-muted-foreground">At least one cleanup service must stay included.</p>
+                  )}
+                  {includedRetroServiceCount === 0 && (
+                    <p className="pb-1 text-xs text-status-overdue" role="alert">Select at least one cleanup service before continuing.</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <ul className="mt-1 divide-y divide-border/60">
             {estimate.retroItems.map((item) => (
               <li key={item.key} className="group py-2" data-testid={`retro-${item.key}`}>

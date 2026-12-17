@@ -8,6 +8,7 @@ import { db } from '@/db'
 import { clients } from '@/db/schema'
 
 export const metadata: Metadata = { title: 'Client portal - FirmOS' }
+export const dynamic = 'force-dynamic'
 
 /**
  * Authenticated portal chrome (HANDOFF §12). All guarding lives in

@@ -7,6 +7,7 @@ import { PortalDisabledError, requirePortalEnabled } from '@/server/portal'
 import { PortalLoginForm } from './login-form'
 
 export const metadata: Metadata = { title: 'Client portal sign in - FirmOS' }
+export const dynamic = 'force-dynamic'
 
 /**
  * Portal sign-in (HANDOFF §12). Magic-link only: client and CPA accounts

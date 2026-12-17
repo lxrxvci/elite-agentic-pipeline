@@ -406,6 +406,8 @@ export interface QuoteInput {
 export interface RetroactiveQuoteInput {
   startDate: string;
   currentMonth: Month;
+  /** Services excluded from cleanup only, applied across every cleanup period. */
+  excludedServiceKeys?: string[];
 }
 
 export interface QuoteLine {
@@ -730,25 +732,8 @@ export function calculateQuote(
     const start = parseLocalDate(input.retroactive.startDate);
     const startMonth: Month = { year: start.year, month: start.month };
     const months = Math.max(0, diffMonths(startMonth, input.retroactive.currentMonth));
-    const perMonthRate = round2(totals.effectiveMonthly);
     const line = lines.find((l) => l.service_key === "retroactive_bookkeeping");
-    // J4 (V4): a direct price override on the retro line prices the whole
-    // cleanup project flat; the months x rate math stays on the line for
-    // display, but the total - and only the total - follows the override.
-    const baseTotal =
-      line?.price_override != null
-        ? round2(Math.max(0, line.price_override))
-        : round2(perMonthRate * months);
-    // K6 (D6): the retro bulk discount applies after any flat override.
-    const rawPct = input.retroDiscountPercent;
-    const pct = rawPct != null && Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : null;
-    const total = pct != null ? round2(baseTotal * (1 - pct / 100)) : baseTotal;
-    if (line) {
-      line.unit_price = perMonthRate;
-      line.quantity = months;
-      line.amount = total;
-      line.unpriced = false;
-    }
+    const excludedServiceKeys = new Set(input.retroactive.excludedServiceKeys ?? []);
     const components = lines.flatMap((candidate): RetroactiveQuoteComponent[] => {
       if (candidate.service_key === "retroactive_bookkeeping") return [];
       if (candidate.bucket === "annual" && FEBRUARY_BILLED_SERVICE_KEYS.has(candidate.service_key)) return [];
@@ -779,6 +764,30 @@ export function calculateQuote(
         monthlyRate,
       }];
     });
+    const hasExcludedComponents = components.some((component) => excludedServiceKeys.has(component.serviceKey));
+    const perMonthRate = hasExcludedComponents
+      ? round2(components.reduce(
+          (sum, component) => excludedServiceKeys.has(component.serviceKey) ? sum : sum + component.monthlyRate,
+          0,
+        ))
+      : round2(totals.effectiveMonthly);
+    // J4 (V4): a direct price override on the retro line prices the whole
+    // cleanup project flat; the months x rate math stays on the line for
+    // display, but the total - and only the total - follows the override.
+    const baseTotal =
+      line?.price_override != null
+        ? round2(Math.max(0, line.price_override))
+        : round2(perMonthRate * months);
+    // K6 (D6): the retro bulk discount applies after any flat override.
+    const rawPct = input.retroDiscountPercent;
+    const pct = rawPct != null && Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : null;
+    const total = pct != null ? round2(baseTotal * (1 - pct / 100)) : baseTotal;
+    if (line) {
+      line.unit_price = perMonthRate;
+      line.quantity = months;
+      line.amount = total;
+      line.unpriced = false;
+    }
     totals.totalOneTime += total;
     retroactive = { months, startMonth, perMonthRate, baseTotal, discountPercent: pct, total, components };
   }

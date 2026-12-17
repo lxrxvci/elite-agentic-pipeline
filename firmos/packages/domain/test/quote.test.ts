@@ -287,6 +287,66 @@ test("retro components reconcile to the effective monthly rate without separate 
   assert.equal(components.some((component) => component.serviceKey === "1099_collection"), false);
   assert.equal(components.some((component) => component.serviceKey === "qbo_setup"), false);
 });
+test("retro service exclusions reduce only cleanup and restore exactly when reselected", () => {
+  const base = {
+    reportFrequency: "monthly",
+    services: [
+      { key: "bank_feed_management" },
+      { key: "quickbooks_plus" },
+      { key: "retroactive_bookkeeping" },
+    ],
+    retroactive: { startDate: "2025-01-01", currentMonth: { year: 2026, month: 12 } },
+    retroDiscountPercent: 20,
+  };
+  const full = calculateQuote(base);
+  assert.equal(full.retroactive?.perMonthRate, 190);
+  assert.equal(full.retroactive?.total, 3496); // 23 months x 190 x 80%
+
+  const excluded = calculateQuote({
+    ...base,
+    retroactive: { ...base.retroactive, excludedServiceKeys: ["quickbooks_plus"] },
+  });
+  assert.equal(excluded.retroactive?.perMonthRate, 100);
+  assert.equal(excluded.retroactive?.total, 1840);
+  assert.equal(excluded.retroactive?.components?.map((component) => component.serviceKey).join(","), "bank_feed_management,quickbooks_plus");
+  assert.equal(excluded.totals.effectiveMonthly, 190);
+  assert.equal(excluded.lines.find((line) => line.service_key === "quickbooks_plus")?.amount, 90);
+  assert.equal(excluded.lines.find((line) => line.service_key === "retroactive_bookkeeping")?.unit_price, 100);
+
+  const restored = calculateQuote({ ...base, retroactive: { ...base.retroactive, excludedServiceKeys: [] } });
+  assert.deepEqual(restored, full);
+  const staleKey = calculateQuote({ ...base, retroactive: { ...base.retroactive, excludedServiceKeys: ["retired_service"] } });
+  assert.deepEqual(staleKey, full);
+});
+
+test("retro exclusions handle an empty selection and preserve cadence normalization", () => {
+  const allExcluded = calculateQuote({
+    services: [{ key: "bank_feed_management" }, { key: "quickbooks_plus" }, { key: "retroactive_bookkeeping" }],
+    retroactive: {
+      startDate: "2026-01-01",
+      currentMonth: { year: 2026, month: 8 },
+      excludedServiceKeys: ["bank_feed_management", "quickbooks_plus"],
+    },
+  });
+  assert.equal(allExcluded.retroactive?.perMonthRate, 0);
+  assert.equal(allExcluded.retroactive?.total, 0);
+  assert.equal(allExcluded.retroactive?.components?.length, 2);
+  assert.equal(allExcluded.totals.effectiveMonthly, 190);
+
+  const quarterly = calculateQuote({
+    reportFrequency: "quarterly",
+    services: [{ key: "bank_feed_management" }, { key: "quickbooks_plus" }, { key: "retroactive_bookkeeping" }],
+    retroactive: {
+      startDate: "2025-10-01",
+      currentMonth: { year: 2026, month: 3 },
+      excludedServiceKeys: ["quickbooks_plus"],
+    },
+  });
+  assert.equal(quarterly.retroactive?.perMonthRate, 100);
+  assert.equal(quarterly.retroactive?.total, 500);
+  assert.equal(quarterly.totals.effectiveMonthly, 190);
+});
+
 test("retroactive stays 'quoted at review' without a scope or a rate base", () => {
   const noScope = calculateQuote({ services: [{ key: "retroactive_bookkeeping" }] });
   assert.equal(noScope.lines.find((l) => l.service_key === "retroactive_bookkeeping")?.unpriced, true);
