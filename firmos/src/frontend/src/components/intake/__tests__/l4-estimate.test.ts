@@ -94,6 +94,42 @@ describe('L4/G2: annual_lines_never_amortize_into_monthly (10_06 01:07:03)', () 
   })
 })
 
+describe('1099 per-filing estimate math', () => {
+  it('shows count times rate and keeps manual annual totals honest', () => {
+    const quote: Quote = {
+      ...RETRO_QUOTE,
+      lines: [
+        ...RETRO_QUOTE.lines,
+        { service_key: '1099_per_filing', product_name: '1099 Per Filing', unit_price: 10, quantity: 5, calc_quantity: 5, amount: 50, bucket: 'annual', unpriced: false },
+      ],
+    }
+    for (const count of [5, 7]) {
+      const countQuote: Quote = {
+        ...quote,
+        lines: quote.lines.map((line) => line.service_key === '1099_per_filing'
+          ? { ...line, quantity: count, calc_quantity: count, amount: count * 10 }
+          : line),
+      }
+      const estimate = buildBucketedEstimate(countQuote, { ...ANSWERS, estimated1099Count: count })
+      const annual = estimate.groups.find((group) => group.bucket === 'annual')
+      expect(annual?.perYear).toBe(50 + count * 10)
+      expect(annual?.lines.find((line) => line.key === '1099_collection')?.math).toBe('$50/year · billed each February')
+      expect(annual?.lines.find((line) => line.key === '1099_per_filing')?.math).toBe(
+        `${count} filings × $10/filing = $${count * 10}/year · billed each February`,
+      )
+    }
+
+    const overridden = buildBucketedEstimate(quote, {
+      ...ANSWERS,
+      estimated1099Count: 5,
+      lineBilling: { '1099_per_filing': { calcUnitPrice: 80 } },
+    })
+    const line = overridden.groups.flatMap((group) => group.lines).find((item) => item.key === '1099_per_filing')
+    expect(line?.cycleNet).toBe(80)
+    expect(line?.math).toBe('5 filings · $80/year total · billed each February')
+  })
+})
+
 describe('L4/G8: weekly lines show occurrence math (10_06 01:04:50)', () => {
   it('a weekly custom rule shows the per-month weekday-count math, not a flat x4', () => {
     const quote: Quote = {

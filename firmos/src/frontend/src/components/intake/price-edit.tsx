@@ -7,7 +7,7 @@ import { cn } from '@/shared/lib/utils'
 
 import { formatMoney } from './format'
 
-/** Always-visible calculation-cadence price input: Enter or blur commits. */
+/** Always-visible price input: Enter or blur commits. */
 export function PriceEditControl({
   serviceKey,
   name,

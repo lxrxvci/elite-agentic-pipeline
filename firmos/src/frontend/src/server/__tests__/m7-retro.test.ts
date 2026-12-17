@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { db } from "@/db";
 import { clients, invoiceLineItems, invoices } from "@/db/schema";
 import { generateMonthlyInvoices } from "@/server/invoices";
-import { buildRecurringServicesTemplate, type TemplateLineItem } from "@/server/quote";
+import { buildRecurringServicesTemplate, calculateIntakeQuote, type TemplateLineItem } from "@/server/quote";
 import type { Quote } from "@firmos/domain";
 import { seedDatabase } from "@/server/seed";
 
@@ -178,5 +178,51 @@ describe.skipIf(!reachable)("M7 retro cleanup billing frequency", () => {
       .returning();
     await generateMonthlyInvoices(2026, 8, TEST_TODAY);
     expect((await retroLines(client.id, 2026, 8))?.retro ?? []).toHaveLength(0);
+  });
+
+  it("selected discounted services total correctly across real monthly installments", async () => {
+    const quote = calculateIntakeQuote(
+      {
+        legalName: "M7 Selected Retro Fixture",
+        engagementType: "bookkeeping",
+        bookkeepingFrequency: "monthly",
+        bookkeepingStartDate: "2026-01-01",
+        serviceKeys: ["bank_feed_management", "quickbooks_plus", "retroactive_bookkeeping"],
+        retroExcludedServiceKeys: ["quickbooks_plus"],
+        retroDiscountPercent: 20,
+      },
+      TEST_TODAY,
+    );
+    const template = buildRecurringServicesTemplate(quote, [], [], [], {}, {}, { retroBillingFrequency: "monthly" });
+    const [client] = await db
+      .insert(clients)
+      .values({
+        legalName: "M7 Selected Retro Fixture",
+        bookkeepingFrequency: "monthly",
+        billingFrequency: "monthly",
+        monthlyCloseTier: "15",
+        bookkeepingStartDate: "2026-01-01",
+        recurringServicesTemplate: template,
+      })
+      .returning();
+
+    let quantity = 0;
+    let amount = 0;
+    for (let i = 0; i < 7; i++) {
+      const monthIndex = 7 + i;
+      const year = 2026 + Math.floor(monthIndex / 12);
+      const month = (monthIndex % 12) + 1;
+      await generateMonthlyInvoices(year, month, TEST_TODAY);
+      const result = await retroLines(client.id, year, month);
+      expect(result?.retro).toHaveLength(1);
+      quantity += Number(result?.retro[0]?.quantity ?? 0);
+      amount += Number(result?.invoice.total ?? 0) - 190;
+      if (i === 0) {
+        expect(result?.retro[0]).toMatchObject({ quantity: "1.00", amount: "100.00" });
+        expect(result?.invoice.total).toBe("270.00"); // 100 bank + 90 ongoing QBO + 100 gross cleanup - 20 discount
+      }
+    }
+    expect(quantity).toBe(7);
+    expect(amount).toBe(560);
   });
 });

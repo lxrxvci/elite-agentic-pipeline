@@ -255,6 +255,8 @@ export interface IntakeFormData {
   /** L4 (G7, 10_06 01:16:53): normalized account labels excluded from the
    *  reconciliation factor (the estimate's per-account checkboxes). */
   reconExcludedAccounts?: string[];
+  /** Service keys excluded from retro cleanup pricing, never ongoing work. */
+  retroExcludedServiceKeys?: string[];
   /** L4 (G9, 10_06 01:21:18): per-line billing-month assignment, keyed by
    *  service key (1-12). An annual line assigned a month bills its full
    *  quantity on that month's invoice instead of spreading ÷12 ("this

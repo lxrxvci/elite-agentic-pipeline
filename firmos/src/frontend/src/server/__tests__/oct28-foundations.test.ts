@@ -118,4 +118,31 @@ describe.skipIf(!reachable)("October 28 chart and document foundations", () => {
     expect(body).toContain("Monthly: $100.00");
     expect(body).toContain(snapshot.acceptedAt);
   });
+
+  it("acceptance preserves cleanup selections and the reduced quote", async () => {
+    const row = await createIntake({
+      legalName: "Retro Selection Snapshot Co",
+      engagementType: "bookkeeping",
+      bookkeepingFrequency: "monthly",
+      bookkeepingStartDate: "2026-01-01",
+      formData: {
+        engagementType: "bookkeeping",
+        bookkeepingFrequency: "monthly",
+        serviceKeys: ["bank_feed_management", "quickbooks_plus", "retroactive_bookkeeping"],
+        retroExcludedServiceKeys: ["quickbooks_plus"],
+        retroDiscountPercent: 20,
+      },
+    });
+    await submitIntakeForReview(row.id);
+    await markIntakeAccepted(row.id);
+    const intake = await getIntake(row.id);
+    const snapshot = intake.acceptedEstimateSnapshot as AcceptedEstimateSnapshot;
+    const retro = snapshot.quote.retroactive!;
+
+    expect(snapshot.answers.retroExcludedServiceKeys).toEqual(["quickbooks_plus"]);
+    expect(retro.perMonthRate).toBe(100);
+    expect(retro.total).toBe(retro.perMonthRate * retro.months * 0.8);
+    expect(snapshot.quote.totals.effectiveMonthly).toBe(190);
+    expect(snapshot.quote.lines.find((line) => line.service_key === "quickbooks_plus")?.amount).toBe(90);
+  });
 });

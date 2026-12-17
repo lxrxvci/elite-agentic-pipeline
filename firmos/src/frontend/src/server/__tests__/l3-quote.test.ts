@@ -125,6 +125,56 @@ describe("L4/G7: account_factor_editor_reprices_live (10_06 01:16:53)", () => {
   });
 });
 
+describe("retro service selection", () => {
+  it("carries only the selected discounted cleanup rate into the conversion template", () => {
+    const quote = calculateIntakeQuote(
+      {
+        ...BASE,
+        bookkeepingStartDate: "2026-01-01",
+        serviceKeys: ["bank_feed_management", "quickbooks_plus", "retroactive_bookkeeping"],
+        retroExcludedServiceKeys: ["quickbooks_plus"],
+        retroDiscountPercent: 20,
+      },
+      TEST_TODAY,
+    );
+    expect(quote.retroactive?.perMonthRate).toBe(100);
+    expect(quote.retroactive?.total).toBe(560); // 7 months x 100 x 80%
+    expect(quote.totals.effectiveMonthly).toBe(190);
+    expect(quote.lines.find((line) => line.service_key === "quickbooks_plus")?.amount).toBe(90);
+
+    const template = buildRecurringServicesTemplate(quote);
+    expect(template.find((line) => line.service_key === "retroactive_bookkeeping")).toMatchObject({
+      unit_price: 100,
+      quantity: 7,
+      discount: 140,
+      frequency: "one_time",
+    });
+    expect(template.find((line) => line.service_key === "quickbooks_plus")?.unit_price).toBe(90);
+  });
+
+  it("keeps a flat override authoritative and stamps the bulk-discounted net", () => {
+    const quote = calculateIntakeQuote(
+      {
+        ...BASE,
+        bookkeepingStartDate: "2026-01-01",
+        serviceKeys: ["bank_feed_management", "quickbooks_plus", "retroactive_bookkeeping"],
+        retroExcludedServiceKeys: ["quickbooks_plus"],
+        servicePrices: { retroactive_bookkeeping: 500 },
+        retroDiscountPercent: 20,
+      },
+      TEST_TODAY,
+    );
+    expect(quote.retroactive?.perMonthRate).toBe(100);
+    expect(quote.retroactive?.total).toBe(400);
+    expect(buildRecurringServicesTemplate(quote).find((line) => line.service_key === "retroactive_bookkeeping")).toMatchObject({
+      unit_price: 100,
+      quantity: 7,
+      discount: 300,
+      price_override: 500,
+    });
+  });
+});
+
 describe("L4/G8: friday_count_changes_october_vs_september_billing (10_06 01:04:50)", () => {
   it("a weekly custom rule's template line carries its weekday schedule (the invoice engine bills real occurrence counts)", () => {
     const quote = calculateIntakeQuote(

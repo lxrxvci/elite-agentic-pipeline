@@ -275,6 +275,7 @@ function toQuoteInput(
       ? {
           startDate: answers.bookkeepingStartDate,
           currentMonth: { year: today.year, month: today.month },
+          excludedServiceKeys: answers.retroExcludedServiceKeys,
         }
       : null;
 
@@ -527,9 +528,11 @@ export function buildRecurringServicesTemplate(
     // A calculation-rate override instead becomes the template unit price.
     const discount = hasCalcRateOverride
       ? 0
-      : line.price_override != null && line.unit_price != null
-        ? round2(Math.max(0, line.unit_price * line.quantity - line.price_override))
-        : (line.discount ?? 0);
+      : line.service_key === "retroactive_bookkeeping" && line.unit_price != null && line.amount != null
+        ? round2(Math.max(0, line.unit_price * line.quantity - line.amount))
+        : line.price_override != null && line.unit_price != null
+          ? round2(Math.max(0, line.unit_price * line.quantity - line.price_override))
+          : (line.discount ?? 0);
     const overrideField = !hasCalcRateOverride && line.price_override != null
       ? { price_override: line.price_override }
       : {};

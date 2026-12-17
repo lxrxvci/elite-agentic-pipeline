@@ -325,8 +325,17 @@ function lineMath(
   perMonth: number | null,
   cycle: number,
   answers: WizardAnswers,
+  displayAmount: number | null,
 ): string | null {
   if (line.unit_price == null) return null
+  if (line.service_key === '1099_per_filing') {
+    const count = naturalCalcQuantity(line, cycle, answers)
+    const annualAmount = displayAmount ?? round2(line.unit_price * count)
+    const filingLabel = `${count} filing${count === 1 ? '' : 's'}`
+    return annualAmount === round2(line.unit_price * count)
+      ? `${filingLabel} × ${formatMoney(line.unit_price)}/filing = ${formatMoney(annualAmount)}/year · billed each February`
+      : `${filingLabel} · ${formatMoney(annualAmount)}/year total · billed each February`
+  }
   // February-billed annuals sit outside the effective monthly rate - the
   // math says so instead of normalizing.
   if (line.bucket === 'annual' && isFebruaryBilledService(line.service_key)) {
@@ -529,6 +538,7 @@ export function buildBucketedEstimate(quote: Quote, answers: WizardAnswers, retr
     const billing = resolveLineBilling(defaultBilling, answers.lineBilling?.[line.service_key])
     const calcQuantity = naturalCalcQuantity(line, cycle, answers)
     const calcOverridden = overridden || billing.calcUnitPrice != null
+    const cycleNet = calculationPriceForDisplay(line, defaultBilling, billing, calcQuantity, net)
     const view: EstimateLine = {
       key: line.service_key,
       name,
@@ -536,13 +546,13 @@ export function buildBucketedEstimate(quote: Quote, answers: WizardAnswers, retr
       bucket,
       calcQuantity,
       billing,
-      cycleNet: calculationPriceForDisplay(line, defaultBilling, billing, calcQuantity, net),
+      cycleNet,
       standard: calculationPriceForDisplay(line, defaultBilling, billing, calcQuantity, line.amount, false),
       overridden: calcOverridden,
       discounted,
       unpriced: line.unpriced && !calcOverridden,
       februaryBilled: isFebruaryBilledService(line.service_key),
-      math: lineMath(line, perMonth, cycle, answers),
+      math: lineMath(line, perMonth, cycle, answers, cycleNet),
       perMonth,
     }
     const list = byBucket.get(bucket) ?? []
@@ -585,7 +595,12 @@ export function buildBucketedEstimate(quote: Quote, answers: WizardAnswers, retr
           unpriced: false,
           math: `${p.months} month${p.months === 1 ? '' : 's'} × ${formatMoney(retro.perMonthRate)}/mo${retro.discountPercent != null ? ` − ${retro.discountPercent}%` : ''}`,
           periods: null,
-          components: retroComponentViews(retro.components ?? [], p.months, discountFactor, amount),
+          components: retroComponentViews(
+            (retro.components ?? []).filter((component) => !(answers.retroExcludedServiceKeys ?? []).includes(component.serviceKey)),
+            p.months,
+            discountFactor,
+            amount,
+          ),
         })
       }
     }

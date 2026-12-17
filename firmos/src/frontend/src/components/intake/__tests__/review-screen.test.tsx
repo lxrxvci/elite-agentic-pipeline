@@ -645,6 +645,73 @@ describe('one_time_fees_separate_from_recurring (V7)', () => {
     expect(quarterlyRows.reduce((sum, row) => sum + Number(row.getAttribute('data-amount')), 0)).toBe(2304)
   })
 
+  function retroSelectionQuote(excluded: string[] = [], flatPrice?: number) {
+    return calculateQuote({
+      services: [
+        { key: 'bank_feed_management' },
+        { key: 'quickbooks_plus' },
+        { key: 'retroactive_bookkeeping' },
+      ],
+      retroactive: {
+        startDate: '2025-01-01',
+        currentMonth: { year: 2026, month: 1 },
+        excludedServiceKeys: excluded,
+      },
+      retroDiscountPercent: 20,
+      ...(flatPrice != null ? { servicePrices: { retroactive_bookkeeping: flatPrice } } : {}),
+    })
+  }
+
+  it('selects cleanup services once and filters both year and quarter views', () => {
+    const onCustomWork = vi.fn()
+    renderReview({
+      answers: { ...FIVE_ACCOUNTS, retroExcludedServiceKeys: ['quickbooks_plus'] },
+      quote: retroSelectionQuote(['quickbooks_plus']),
+      onPriceChange: () => {},
+      onCustomWork,
+    })
+    expandSection('quote')
+    expect(screen.getByTestId('retro-total')).toHaveTextContent('$960')
+    fireEvent.click(screen.getByTestId('retro-services-toggle'))
+    expect(screen.getByTestId('retro-service-summary')).toHaveTextContent('1 of 2 services included')
+    const quickbooks = screen.getByRole('checkbox', { name: 'Include QuickBooks Plus (pass-through) in retroactive cleanup' })
+    expect(quickbooks).not.toBeChecked()
+    fireEvent.click(quickbooks)
+    expect(onCustomWork).toHaveBeenCalledWith({ retroExcludedServiceKeys: [] })
+
+    const yearly = screen.getByTestId('retro-components-retroactive_bookkeeping_2025')
+    expect(yearly).toHaveTextContent('Bank Feed Management')
+    expect(yearly).not.toHaveTextContent('QuickBooks Plus')
+    fireEvent.click(screen.getByTestId('retro-split-quarter'))
+    for (const list of screen.getAllByTestId(/^retro-components-/)) {
+      expect(list).toHaveTextContent('Bank Feed Management')
+      expect(list).not.toHaveTextContent('QuickBooks Plus')
+    }
+  })
+
+  it('keeps one cleanup service selected and does not edit scope behind a flat override', () => {
+    const first = renderReview({
+      answers: { ...FIVE_ACCOUNTS, retroExcludedServiceKeys: ['quickbooks_plus'] },
+      quote: retroSelectionQuote(['quickbooks_plus']),
+      onPriceChange: () => {},
+      onCustomWork: () => {},
+    })
+    fireEvent.click(screen.getByTestId('retro-services-toggle'))
+    expect(screen.getByRole('checkbox', { name: 'Include Bank Feed Management in retroactive cleanup' })).toBeDisabled()
+    expect(screen.getByText('At least one cleanup service must stay included.')).toBeInTheDocument()
+    first.unmount()
+
+    renderReview({
+      answers: FIVE_ACCOUNTS,
+      quote: retroSelectionQuote([], 500),
+      onPriceChange: () => {},
+      onCustomWork: () => {},
+    })
+    fireEvent.click(screen.getByTestId('retro-services-toggle'))
+    expect(screen.getByRole('checkbox', { name: 'Include QuickBooks Plus (pass-through) in retroactive cleanup' })).toBeDisabled()
+    expect(screen.getByText('Reset the flat cleanup price before changing included services.')).toBeInTheDocument()
+  })
+
   it('an unpriced one-time service stays flagged, not guessed', () => {
     const quote: Quote = {
       ...DISCOUNT_QUOTE,
@@ -1221,6 +1288,22 @@ describe('M3: the billing grid and frequency totals (10_10 00:55:12-01:03:54)', 
       .filter((d) => d <= new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate())
       .filter((d) => new Date(now.getFullYear(), now.getMonth(), d).getDay() === 5).length
     expect(screen.getByTestId('occurrence-math-record_bills')).toHaveTextContent(`${fridays} Fridays × $25 this month`)
+  })
+
+  it('flat monthly pricing labels the amount per month without changing the weekly calculation', () => {
+    renderReview({
+      answers: {
+        ...FIVE_ACCOUNTS,
+        routineSchedule: WEEKLY_SCHEDULE,
+        lineBilling: { record_bills: { flatMonthly: true } },
+      },
+      quote: ESTIMATE_QUOTE,
+      onPriceChange: () => {},
+      onLineBilling: () => {},
+    })
+    expandSection('quote')
+    expect(screen.getByRole('spinbutton', { name: 'Price for Record Bills (per month)' })).toBeInTheDocument()
+    expect(screen.getByTestId('calc-freq-record_bills')).toHaveAttribute('data-value', 'weekly')
   })
 
   it('totals_group_by_billing_frequency - weekly/monthly/quarterly/annual invoicing subtotals', () => {
