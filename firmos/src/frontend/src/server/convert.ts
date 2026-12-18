@@ -1025,6 +1025,7 @@ export async function convertIntakeToClient(
           proofCategory: proofCategoryFor(a),
           statementDay,
           openDate: a.openDate ?? intake.bookkeepingStartDate,
+          closeDate: a.closeDate ?? null,
           requiresManualTransactions:
             override.requiresManualTransactions ?? a.requiresManualTransactions ?? false,
         })

@@ -298,6 +298,8 @@ export interface AccountCountDef {
   askInstitution?: boolean
   /** "Grant us login access" checkbox (money accounts). */
   askLoginAccess?: boolean
+  /** Optional opening/closing dates for full-month reconciliation proration. */
+  askLifecycleDates?: boolean
   /** Loans: the lender - institution dropdown when proof = statement,
    *  free-text write-in when proof = owner_declared (write-ins NEVER enter
    *  the institutions table). */
@@ -1163,6 +1165,7 @@ export const ACCOUNT_COUNT_DEFS: readonly AccountCountDef[] = [
     askInstitution: true,
     askLast4: true,
     askLoginAccess: true,
+    askLifecycleDates: true,
     defaultProof: 'statement',
   },
   {
@@ -1174,6 +1177,7 @@ export const ACCOUNT_COUNT_DEFS: readonly AccountCountDef[] = [
     askInstitution: true,
     askLast4: true,
     askLoginAccess: true,
+    askLifecycleDates: true,
     defaultProof: 'statement',
   },
   {
@@ -1185,6 +1189,7 @@ export const ACCOUNT_COUNT_DEFS: readonly AccountCountDef[] = [
     askInstitution: true,
     askLast4: true,
     askLoginAccess: true,
+    askLifecycleDates: true,
     defaultProof: 'statement',
   },
   {

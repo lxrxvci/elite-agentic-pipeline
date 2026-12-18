@@ -130,6 +130,31 @@ describe('1099 per-filing estimate math', () => {
   })
 })
 
+describe('prorated cleanup billing projection', () => {
+  it('uses actual monthly net amounts rather than an averaged installment', async () => {
+    const schedule = [
+      { year: 2026, month: 1, grossAmount: 50, discountAmount: 10, netAmount: 40, reconciliationAccountCount: 2 },
+      { year: 2026, month: 2, grossAmount: 50, discountAmount: 10, netAmount: 40, reconciliationAccountCount: 2 },
+      { year: 2026, month: 3, grossAmount: 50, discountAmount: 10, netAmount: 40, reconciliationAccountCount: 2 },
+      ...[4, 5, 6, 7].map((month) => ({ year: 2026, month, grossAmount: 25, discountAmount: 5, netAmount: 20, reconciliationAccountCount: 1 })),
+    ]
+    const quote: Quote = {
+      billingCycle: 1,
+      lines: [{ service_key: 'retroactive_bookkeeping', product_name: 'Retroactive Bookkeeping', unit_price: 35.71, quantity: 7, amount: 200, bucket: 'one_time', unpriced: false }],
+      totals: { totalMonthly: 0, totalQuarterly: 0, annualExcludingFebruaryBilled: 0, totalPayrollMonthly: 0, totalFebruaryBilledAnnual: 0, totalOneTime: 200, effectiveMonthly: 0 },
+      retroactive: { months: 7, startMonth: { year: 2026, month: 1 }, perMonthRate: 35.71, baseTotal: 250, discountPercent: 20, total: 200, monthlyAmounts: schedule },
+    }
+    const estimate = buildBucketedEstimate(quote, ANSWERS)
+    const { buildBillingProjection } = await import('../review-estimate')
+    const projection = buildBillingProjection([], [], estimate.retroItems, { ...ANSWERS, retroBillingFrequency: 'monthly' }, { year: 2026, month: 8 }, 12, {
+      months: 7,
+      perMonth: estimate.retroPerMonth,
+      monthlyAmounts: estimate.retroMonthlyAmounts,
+    })
+    expect(projection.slice(0, 7).map((month) => month.lines.find((line) => line.key === 'retroactive_bookkeeping')?.amount)).toEqual([40, 40, 40, 20, 20, 20, 20])
+  })
+})
+
 describe('L4/G8: weekly lines show occurrence math (10_06 01:04:50)', () => {
   it('a weekly custom rule shows the per-month weekday-count math, not a flat x4', () => {
     const quote: Quote = {

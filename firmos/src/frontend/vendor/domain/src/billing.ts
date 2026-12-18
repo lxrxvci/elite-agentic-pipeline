@@ -8,7 +8,7 @@
  * the per-account exclusion.
  */
 
-import type { Month } from "./dates.ts";
+import { parseLocalDate, type Month } from "./dates.ts";
 
 /**
  * HANDOFF §6.5: 1099 services bill in February of the following year, so a
@@ -81,6 +81,8 @@ export interface BillableAccount {
   account_type?: string | null;
   is_active?: boolean | null;
   statement_day?: number | null;
+  open_date?: string | null;
+  close_date?: string | null;
 }
 
 /** True when an account counts toward the per-account reconciliation line. */
@@ -90,5 +92,14 @@ export function isReconciliationBillableAccount(account: BillableAccount): boole
   const type = (account.account_type ?? "").toLowerCase();
   if (LOAN_ACCOUNT_TYPES.has(type)) return false;
   if (type.includes("merchant")) return false;
+  return true;
+}
+
+/** Full-month lifecycle rule: both the opening and closing months count. */
+export function isReconciliationBillableAccountInMonth(account: BillableAccount, month: Month): boolean {
+  if (!isReconciliationBillableAccount(account)) return false;
+  const monthIndex = month.year * 12 + month.month - 1;
+  if (account.open_date && monthIndex < parseLocalDate(account.open_date).year * 12 + parseLocalDate(account.open_date).month - 1) return false;
+  if (account.close_date && monthIndex > parseLocalDate(account.close_date).year * 12 + parseLocalDate(account.close_date).month - 1) return false;
   return true;
 }

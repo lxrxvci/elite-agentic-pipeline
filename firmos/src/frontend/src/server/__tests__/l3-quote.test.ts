@@ -175,6 +175,36 @@ describe("retro service selection", () => {
   });
 });
 
+describe("account lifecycle pricing", () => {
+  it("uses opening and closing dates for current and historical reconciliation counts", () => {
+    const quote = calculateIntakeQuote(
+      {
+        ...BASE,
+        bookkeepingStartDate: "2026-01-01",
+        serviceKeys: ["account_reconciliations", "retroactive_bookkeeping"],
+        retroDiscountPercent: 20,
+        reconExcludedAccounts: ["Chase Checking · 9999"],
+        accounts: [
+          { name: "Chase Checking · 1111", accountType: "checking", proofCategory: "statement", institution: "Chase", last4: "1111", statementDay: 31 },
+          { name: "Chase Checking · 9999", accountType: "checking", proofCategory: "statement", institution: "Chase", last4: "9999", statementDay: 31 },
+          { name: "Chase Checking · 2222", accountType: "checking", proofCategory: "statement", institution: "Chase", last4: "2222", statementDay: 31, openDate: "2026-09-01" },
+          { name: "Chase Checking · 3333", accountType: "checking", proofCategory: "statement", institution: "Chase", last4: "3333", statementDay: 31, closeDate: "2026-03-10" },
+        ],
+      },
+      TEST_TODAY,
+    );
+    expect(quote.lines.find((line) => line.service_key === "account_reconciliations")?.quantity).toBe(1);
+    expect(quote.retroactive?.perMonthRate).toBe(35.71);
+    expect(quote.retroactive?.total).toBe(200);
+    const months = quote.retroactive?.monthlyAmounts ?? [];
+    expect(months).toHaveLength(7);
+    expect(months.map((month) => month.reconciliationAccountCount)).toEqual([2, 2, 2, 1, 1, 1, 1]);
+    expect(months.map((month) => month.netAmount)).toEqual([40, 40, 40, 20, 20, 20, 20]);
+    const template = buildRecurringServicesTemplate(quote);
+    expect(template.find((line) => line.service_key === "retroactive_bookkeeping")?.retro_monthly_amounts).toHaveLength(7);
+  });
+});
+
 describe("L4/G8: friday_count_changes_october_vs_september_billing (10_06 01:04:50)", () => {
   it("a weekly custom rule's template line carries its weekday schedule (the invoice engine bills real occurrence counts)", () => {
     const quote = calculateIntakeQuote(

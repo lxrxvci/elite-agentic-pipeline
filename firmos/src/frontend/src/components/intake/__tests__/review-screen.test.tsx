@@ -712,6 +712,38 @@ describe('one_time_fees_separate_from_recurring (V7)', () => {
     expect(screen.getByText('Reset the flat cleanup price before changing included services.')).toBeInTheDocument()
   })
 
+  it('uses actual active account-months in year and quarter cleanup details', () => {
+    const quote = calculateQuote({
+      services: [{ key: 'account_reconciliations', quantity: 2 }, { key: 'retroactive_bookkeeping' }],
+      retroDiscountPercent: 20,
+      retroactive: {
+        startDate: '2025-01-01',
+        currentMonth: { year: 2026, month: 1 },
+        accounts: [
+          { label: 'Chase Checking · 1111', account_type: 'checking', statement_day: 31 },
+          { label: 'Chase Checking · 2222', account_type: 'checking', statement_day: 31, open_date: '2025-12-15' },
+        ],
+      },
+    })
+    renderReview({
+      answers: {
+        legalName: 'Lifecycle Co',
+        engagementType: 'bookkeeping',
+        checkingAccounts: [
+          { name: 'Chase Checking · 1111', accountType: 'checking', proofCategory: 'statement', institution: 'Chase', last4: '1111' },
+          { name: 'Chase Checking · 2222', accountType: 'checking', proofCategory: 'statement', institution: 'Chase', last4: '2222', openDate: '2025-12-15' },
+        ],
+      } as WizardAnswers,
+      quote,
+    })
+    expandSection('quote')
+    expect(screen.getByTestId('retro-total')).toHaveTextContent('$260')
+    expect(screen.getByTestId('retro-retroactive_bookkeeping_2025')).toHaveTextContent('13 active account-months')
+    fireEvent.click(screen.getByTestId('retro-split-quarter'))
+    expect(screen.getByTestId('retro-retroactive_bookkeeping_2025 Q1')).toHaveTextContent('$60')
+    expect(screen.getByTestId('retro-retroactive_bookkeeping_2025 Q4')).toHaveTextContent('$80')
+  })
+
   it('an unpriced one-time service stays flagged, not guessed', () => {
     const quote: Quote = {
       ...DISCOUNT_QUOTE,

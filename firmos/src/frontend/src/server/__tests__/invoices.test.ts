@@ -890,6 +890,24 @@ describe.skipIf(!reachable)("invoices (G5 billing parity)", () => {
       amount: 100,
     });
   });
+
+  it("uses account opening and closing dates when counting the billed month", async () => {
+    const [client] = await db.insert(clients).values({
+      legalName: "Lifecycle Invoice Fixture",
+      bookkeepingFrequency: "monthly",
+      billingFrequency: "monthly",
+      monthlyCloseTier: "15",
+      recurringServicesTemplate: [tline("account_reconciliations", "Account Reconciliations", 25, 1)],
+    }).returning();
+    await db.insert(accounts).values([
+      { clientId: client.id, name: "Active", accountType: "checking", statementDay: 31 },
+      { clientId: client.id, name: "Already closed", accountType: "checking", statementDay: 31, closeDate: "2027-05-15" },
+      { clientId: client.id, name: "Not open yet", accountType: "checking", statementDay: 31, openDate: "2027-07-01" },
+      { clientId: client.id, name: "Closing this month", accountType: "checking", statementDay: 31, closeDate: "2027-06-15" },
+    ]);
+    const lines = await buildItemizedLineItems(client, 2027, 6, TEST_TODAY);
+    expect(lines.find((line) => line.serviceKey === "account_reconciliations")).toMatchObject({ quantity: 2, amount: 50 });
+  });
 });
 
 // M3.5 (10_10, 01:00:46 + 00:59:22): "we're going to charge your card

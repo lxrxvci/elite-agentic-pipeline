@@ -145,4 +145,40 @@ describe.skipIf(!reachable)("October 28 chart and document foundations", () => {
     expect(snapshot.quote.totals.effectiveMonthly).toBe(190);
     expect(snapshot.quote.lines.find((line) => line.service_key === "quickbooks_plus")?.amount).toBe(90);
   });
+
+  it("conversion stores optional account opening and closing dates", async () => {
+    const [actor] = await db.select().from(users).where(eq(users.email, "dana@blueledgerbooks.com"));
+    const row = await createIntake({
+      legalName: "Lifecycle Conversion Co",
+      taxStructure: "LLC",
+      engagementType: "bookkeeping",
+      bookkeepingFrequency: "monthly",
+      bookkeepingStartDate: "2025-01-01",
+      owners: [{ name: "A", email: "lifecycle@example.com", ownershipPercent: 100 }],
+      formData: {
+        engagementType: "bookkeeping",
+        bookkeepingFrequency: "monthly",
+        llcSubclass: "llc_sml",
+        serviceKeys: ["bank_feed_management", "account_reconciliations", "retroactive_bookkeeping"],
+        owners: [{ name: "A", email: "lifecycle@example.com", ownershipPercent: 100 }],
+        accounts: [{
+          name: "Chase Checking · 4411",
+          accountType: "checking",
+          institution: "Chase",
+          last4: "4411",
+          proofCategory: "statement",
+          openDate: "2025-12-15",
+          closeDate: "2026-02-10",
+        }],
+      },
+    });
+    await submitIntakeForReview(row.id);
+    await markIntakeAccepted(row.id);
+    const result = await convertIntakeToClient(row.id, {}, actor.id, TEST_TODAY);
+    const stored = await db.select().from(accounts).where(eq(accounts.clientId, result.clientId));
+    expect(stored.find((account) => account.name === "Chase Checking · 4411")).toMatchObject({
+      openDate: "2025-12-15",
+      closeDate: "2026-02-10",
+    });
+  });
 });
