@@ -9,7 +9,7 @@ import {
   formatLocalDate,
   generatesRecurringWork,
   isFebruaryBilledService,
-  isReconciliationBillableAccount,
+  isReconciliationBillableAccountInMonth,
   lastDayOfMonth,
   parseLocalDate,
   recurringBillingQuantityForMonth,
@@ -299,11 +299,13 @@ export async function buildItemizedLineItems(
     .from(accounts)
     .where(and(eq(accounts.clientId, client.id), eq(accounts.isActive, true)));
   const reconCount = liveAccounts.filter((a) =>
-    isReconciliationBillableAccount({
+    isReconciliationBillableAccountInMonth({
       account_type: a.accountType,
       is_active: a.isActive,
       statement_day: a.statementDay,
-    }),
+      open_date: a.openDate,
+      close_date: a.closeDate,
+    }, { year, month }),
   ).length;
   const classCount = ((client.qboClassNames as string[] | null) ?? []).length;
   const locationCount = ((client.qboLocationNames as string[] | null) ?? []).length;
@@ -350,11 +352,23 @@ export async function buildItemizedLineItems(
             const idx = year * 12 + month;
             if (idx >= anchorIdx && (idx - anchorIdx) % per === 0) {
               const quantity = round2(Math.min(per, line.quantity - billedQty));
-              const amount = round2(templateUnitPrice * quantity);
+              const monthlyAmounts = Array.isArray(line.retro_monthly_amounts)
+                ? line.retro_monthly_amounts as Array<{ grossAmount: number; discountAmount: number }>
+                : [];
+              const scheduled = monthlyAmounts.slice(Math.round(billedQty), Math.round(billedQty + quantity));
+              if (monthlyAmounts.length > 0 && scheduled.length !== quantity) {
+                throw new Error("Retroactive cleanup monthly schedule is incomplete");
+              }
+              const amount = scheduled.length > 0
+                ? round2(scheduled.reduce((sum, month) => sum + Number(month.grossAmount), 0))
+                : round2(templateUnitPrice * quantity);
               const perLineDiscount = Number(line.discount ?? 0);
               if (perLineDiscount > 0) {
                 const factor = line.quantity > 0 ? quantity / line.quantity : 1;
-                discountTotal -= Math.min(perLineDiscount * factor, amount);
+                const discount = scheduled.length > 0
+                  ? round2(scheduled.reduce((sum, month) => sum + Number(month.discountAmount), 0))
+                  : perLineDiscount * factor;
+                discountTotal -= Math.min(discount, amount);
               }
               billableSubtotal += amount;
               lines.push({
@@ -362,7 +376,7 @@ export async function buildItemizedLineItems(
                 serviceKey: line.service_key,
                 description: `Retroactive cleanup (installment ${billed.length + 1})`,
                 quantity,
-                unitPrice: templateUnitPrice,
+                unitPrice: scheduled.length > 0 ? round2(amount / quantity) : templateUnitPrice,
                 discount: perLineDiscount,
                 amount,
               });

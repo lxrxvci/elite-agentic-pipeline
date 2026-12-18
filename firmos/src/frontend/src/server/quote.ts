@@ -2,11 +2,13 @@ import {
   calculateQuote,
   isFebruaryBilledService,
   isReconciliationBillableAccount,
+  isReconciliationBillableAccountInMonth,
   parseLocalDate,
   PRICING,
   reportMonthsForFrequency,
   type CustomItemInput,
   type LocalDate,
+  type Month,
   type PricingEntry,
   type PricingOverrides,
   type Quote,
@@ -55,7 +57,7 @@ export interface IntakeQuoteAnswers extends IntakeFormData {
  *  - class_tracking / location_tracking: QBO class/location name counts.
  *  - 1099_per_filing: the estimated filing count.
  */
-function defaultQuantityFor(key: string, answers: IntakeQuoteAnswers): number | undefined {
+function defaultQuantityFor(key: string, answers: IntakeQuoteAnswers, currentMonth?: Month): number | undefined {
   switch (key) {
     case "account_reconciliations": {
       const accounts = answers.accounts ?? [];
@@ -73,6 +75,8 @@ function defaultQuantityFor(key: string, answers: IntakeQuoteAnswers): number | 
         ...accounts.map((a) => ({
           account_type: a.accountType,
           statement_day: statementDayForIntakeAccount(a),
+          open_date: a.openDate ?? null,
+          close_date: a.closeDate ?? null,
           label: accountLabel({ institution: a.institution, accountType: a.accountType, last4: a.last4 }),
         })),
         ...merchants.map((m, i) => ({
@@ -82,7 +86,8 @@ function defaultQuantityFor(key: string, answers: IntakeQuoteAnswers): number | 
         })),
       ];
       return all.filter(
-        (a) => isReconciliationBillableAccount(a) && !excluded.has(a.label.trim().toLowerCase()),
+        (a) => !excluded.has(a.label.trim().toLowerCase()) &&
+          (currentMonth == null || isReconciliationBillableAccountInMonth(a, currentMonth)),
       ).length;
     }
     case "class_tracking":
@@ -208,7 +213,7 @@ function toQuoteInput(
     const discount = answers.serviceDiscounts?.[key];
     return {
       key,
-      quantity: explicit ?? defaultQuantityFor(key, answers),
+      quantity: explicit ?? defaultQuantityFor(key, answers, today),
       discount: discount != null && Number.isFinite(discount) && discount > 0 ? discount : undefined,
     };
   });
@@ -276,6 +281,17 @@ function toQuoteInput(
           startDate: answers.bookkeepingStartDate,
           currentMonth: { year: today.year, month: today.month },
           excludedServiceKeys: answers.retroExcludedServiceKeys,
+          accounts: (answers.accounts ?? []).map((a) => {
+            const label = accountLabel({ institution: a.institution, accountType: a.accountType, last4: a.last4 });
+            return {
+              label,
+              account_type: a.accountType,
+              statement_day: statementDayForIntakeAccount(a),
+              open_date: a.openDate ?? null,
+              close_date: a.closeDate ?? null,
+              excluded: (answers.reconExcludedAccounts ?? []).some((name) => name.trim().toLowerCase() === label.trim().toLowerCase()),
+            };
+          }),
         }
       : null;
 
@@ -524,15 +540,20 @@ export function buildRecurringServicesTemplate(
     }
     const hasCalcRateOverride = billing.calcUnitPrice != null
     const effectiveUnitPrice = billing.calcUnitPrice ?? line.unit_price
+    const retroMonthlyAmounts = line.service_key === "retroactive_bookkeeping"
+      ? (quote.retroactive?.monthlyAmounts ?? [])
+      : [];
     // Legacy per-cycle overrides retain their equivalent-discount behavior.
     // A calculation-rate override instead becomes the template unit price.
     const discount = hasCalcRateOverride
       ? 0
-      : line.service_key === "retroactive_bookkeeping" && line.unit_price != null && line.amount != null
-        ? round2(Math.max(0, line.unit_price * line.quantity - line.amount))
-        : line.price_override != null && line.unit_price != null
-          ? round2(Math.max(0, line.unit_price * line.quantity - line.price_override))
-          : (line.discount ?? 0);
+      : retroMonthlyAmounts.length > 0 && quote.retroactive != null
+        ? round2(Math.max(0, retroMonthlyAmounts.reduce((sum, month) => sum + month.grossAmount, 0) - quote.retroactive.total))
+        : line.service_key === "retroactive_bookkeeping" && line.unit_price != null && line.amount != null
+          ? round2(Math.max(0, line.unit_price * line.quantity - line.amount))
+          : line.price_override != null && line.unit_price != null
+            ? round2(Math.max(0, line.unit_price * line.quantity - line.price_override))
+            : (line.discount ?? 0);
     const overrideField = !hasCalcRateOverride && line.price_override != null
       ? { price_override: line.price_override }
       : {};
@@ -598,6 +619,9 @@ export function buildRecurringServicesTemplate(
       // stays the legacy one-time up-front line.
       ...(line.service_key === "retroactive_bookkeeping" && billingDefaults.retroBillingFrequency
         ? { retro_billing_frequency: billingDefaults.retroBillingFrequency }
+        : {}),
+      ...(retroMonthlyAmounts.length > 0
+        ? { retro_monthly_amounts: retroMonthlyAmounts.map((month) => ({ ...month })) }
         : {}),
       frequency: customRule?.scheduleType ?? customMatch?.frequency ?? BUCKET_FREQUENCY[line.bucket] ?? "monthly",
       ...ruleScheduleFields,

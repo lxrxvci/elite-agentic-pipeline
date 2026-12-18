@@ -500,6 +500,36 @@ describe('I3 account count cards (plan §1 screen 7)', () => {
     expect(screen.getByTestId('account-label-0')).toHaveTextContent('Chase Checking · 4411')
   })
 
+  it('money accounts accept optional opening and closing dates without allowing invalid ranges or partial input', () => {
+    const onAdvance = vi.fn()
+    render(<AccountsHarness q={checking} initial={{}} onAdvance={onAdvance} />)
+    fireEvent.click(screen.getByTestId('add-account'))
+    const opening = screen.getByLabelText('Opening date 1')
+    const closing = screen.getByLabelText('Closing date 1')
+    fireEvent.change(opening, { target: { value: '12/15/2025' } })
+    fireEvent.change(closing, { target: { value: '02/10/2026' } })
+    expect(answersNow().checkingAccounts?.[0]).toMatchObject({ openDate: '2025-12-15', closeDate: '2026-02-10' })
+    fireEvent.click(screen.getByTestId('continue'))
+    expect(onAdvance).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(closing, { target: { value: '01/01/2025' } })
+    fireEvent.click(screen.getByTestId('continue'))
+    expect(onAdvance).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('Closing date for account 1 cannot be before its opening date.')
+
+    fireEvent.change(opening, { target: { value: '12/15' } })
+    fireEvent.click(screen.getByTestId('continue'))
+    expect(onAdvance).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('Use real opening and closing dates as MM/DD/YYYY, or leave them blank.')
+  })
+
+  it('does not add lifecycle date fields to reconciliation-ineligible loan forms', () => {
+    render(<AccountsHarness q={findQuestion('balance', 'loans')!} initial={{}} />)
+    fireEvent.click(screen.getByTestId('add-account'))
+    expect(screen.queryByLabelText('Opening date 1')).toBeNull()
+    expect(screen.queryByLabelText('Closing date 1')).toBeNull()
+  })
+
   it('add a new bank persists through the handler and appears in the same session dropdown', async () => {
     const onAddInstitution = vi.fn(async (name: string) => ({ id: 42, name }))
     render(<AccountsHarness q={checking} initial={{}} onAddInstitution={onAddInstitution} />)

@@ -25,8 +25,8 @@
  * leaves unpriced. Lines without an override price exactly as before.
  */
 
-import { FEBRUARY_BILLED_SERVICE_KEYS } from "./billing.ts";
-import { diffMonths, parseLocalDate, type Month } from "./dates.ts";
+import { FEBRUARY_BILLED_SERVICE_KEYS, isReconciliationBillableAccountInMonth } from "./billing.ts";
+import { addMonths, diffMonths, parseLocalDate, type Month } from "./dates.ts";
 
 export type PricingBucket = "one_time" | "monthly" | "quarterly" | "annual" | "payroll_monthly";
 
@@ -403,11 +403,32 @@ export interface QuoteInput {
  * the first month of the books (ISO-local YYYY-MM-DD); `currentMonth` is a
  * parameter, never a clock read (HANDOFF §30 convention 4).
  */
+export interface RetroactiveAccountInput {
+  label: string;
+  account_type?: string | null;
+  is_active?: boolean | null;
+  statement_day?: number | null;
+  open_date?: string | null;
+  close_date?: string | null;
+  excluded?: boolean;
+}
+
+export interface RetroactiveMonthAmount {
+  year: number;
+  month: number;
+  grossAmount: number;
+  discountAmount: number;
+  netAmount: number;
+  reconciliationAccountCount: number;
+}
+
 export interface RetroactiveQuoteInput {
   startDate: string;
   currentMonth: Month;
   /** Services excluded from cleanup only, applied across every cleanup period. */
   excludedServiceKeys?: string[];
+  /** Candidate reconciliation accounts used for full-month lifecycle proration. */
+  accounts?: RetroactiveAccountInput[];
 }
 
 export interface QuoteLine {
@@ -470,14 +491,17 @@ export interface Quote {
   retroactive?: {
     months: number;
     startMonth: Month;
+    /** Uniform rate, or the gross monthly average when monthly amounts vary. */
     perMonthRate: number;
-    /** Before the bulk discount (months x rate). */
+    /** Before the bulk discount or flat override; the schedule's gross sum when present. */
     baseTotal: number;
     /** K6 (D6): the applied bulk-discount percent; null when none. */
     discountPercent: number | null;
     total: number;
     /** Service-rate components behind perMonthRate; absent on legacy snapshots. */
     components?: RetroactiveQuoteComponent[];
+    /** Actual monthly gross, discount, and net amounts when lifecycle dates prorate cleanup. */
+    monthlyAmounts?: RetroactiveMonthAmount[];
   } | null;
 }
 
@@ -764,24 +788,65 @@ export function calculateQuote(
         monthlyRate,
       }];
     });
-    const hasExcludedComponents = components.some((component) => excludedServiceKeys.has(component.serviceKey));
-    const perMonthRate = hasExcludedComponents
-      ? round2(components.reduce(
-          (sum, component) => excludedServiceKeys.has(component.serviceKey) ? sum : sum + component.monthlyRate,
-          0,
-        ))
-      : round2(totals.effectiveMonthly);
+    const selectedComponents = components.filter((component) => !excludedServiceKeys.has(component.serviceKey));
+    const hasExcludedComponents = selectedComponents.length !== components.length;
+    const candidateAccounts = input.retroactive.accounts ?? [];
+    const hasLifecycleDates = candidateAccounts.some((account) => Boolean(account.open_date || account.close_date));
+    const monthlyAmounts: RetroactiveMonthAmount[] = [];
+    if (hasLifecycleDates && months > 0) {
+      const fixedMonthlyRate = selectedComponents
+        .filter((component) => component.serviceKey !== "account_reconciliations")
+        .reduce((sum, component) => sum + component.monthlyRate, 0);
+      const reconciliation = selectedComponents.find((component) => component.serviceKey === "account_reconciliations");
+      const perAccountRate = reconciliation?.unitPrice ?? 0;
+      for (let index = 0; index < months; index++) {
+        const month = addMonths(startMonth, index);
+        const reconciliationAccountCount = reconciliation == null
+          ? 0
+          : candidateAccounts.filter((account) => account.excluded !== true && isReconciliationBillableAccountInMonth(account, month)).length;
+        const grossAmount = round2(fixedMonthlyRate + reconciliationAccountCount * perAccountRate);
+        monthlyAmounts.push({
+          year: month.year,
+          month: month.month,
+          grossAmount,
+          discountAmount: 0,
+          netAmount: grossAmount,
+          reconciliationAccountCount,
+        });
+      }
+    }
+    const perMonthRate = monthlyAmounts.length > 0
+      ? round2(monthlyAmounts.reduce((sum, month) => sum + month.grossAmount, 0) / months)
+      : hasExcludedComponents
+        ? round2(selectedComponents.reduce((sum, component) => sum + component.monthlyRate, 0))
+        : round2(totals.effectiveMonthly);
     // J4 (V4): a direct price override on the retro line prices the whole
     // cleanup project flat; the months x rate math stays on the line for
     // display, but the total - and only the total - follows the override.
     const baseTotal =
       line?.price_override != null
         ? round2(Math.max(0, line.price_override))
-        : round2(perMonthRate * months);
+        : monthlyAmounts.length > 0
+          ? round2(monthlyAmounts.reduce((sum, month) => sum + month.grossAmount, 0))
+          : round2(perMonthRate * months);
     // K6 (D6): the retro bulk discount applies after any flat override.
     const rawPct = input.retroDiscountPercent;
     const pct = rawPct != null && Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : null;
     const total = pct != null ? round2(baseTotal * (1 - pct / 100)) : baseTotal;
+    if (monthlyAmounts.length > 0) {
+      const grossTotal = monthlyAmounts.reduce((sum, month) => sum + month.grossAmount, 0);
+      let remainingNet = total;
+      monthlyAmounts.forEach((month, index) => {
+        const netAmount = index === monthlyAmounts.length - 1
+          ? remainingNet
+          : grossTotal > 0
+            ? round2(month.grossAmount * total / grossTotal)
+            : 0;
+        month.netAmount = netAmount;
+        month.discountAmount = round2(month.grossAmount - netAmount);
+        remainingNet = round2(remainingNet - netAmount);
+      });
+    }
     if (line) {
       line.unit_price = perMonthRate;
       line.quantity = months;
@@ -789,7 +854,16 @@ export function calculateQuote(
       line.unpriced = false;
     }
     totals.totalOneTime += total;
-    retroactive = { months, startMonth, perMonthRate, baseTotal, discountPercent: pct, total, components };
+    retroactive = {
+      months,
+      startMonth,
+      perMonthRate,
+      baseTotal,
+      discountPercent: pct,
+      total,
+      components,
+      ...(monthlyAmounts.length > 0 ? { monthlyAmounts } : {}),
+    };
   }
 
   return { billingCycle: cycle, lines, totals, qbo, retroactive };

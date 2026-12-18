@@ -234,6 +234,19 @@ test('December 3 visual evidence: intake, schedules, review, and pricing', async
     await shot(page, '06-lender-search-and-pinned-add')
     await page.getByRole('option', { name: 'Chase', exact: true }).first().click()
 
+    await jump(page, 'balance', 'checking-accounts')
+    await page.getByLabel('Opening date 1').fill('12/15/2025')
+    await expect(page.getByLabel('Opening date 1')).toHaveValue('12/15/2025')
+    await expect.poll(async () => {
+      const [saved] = await db.select({ formData: clientIntakes.formData }).from(clientIntakes).where(eq(clientIntakes.id, intake.id))
+      return (saved?.formData as IntakeFormData | undefined)?.accounts?.[0]?.openDate
+    }, { timeout: 15_000 }).toBe('2025-12-15')
+    await shot(page, '38-account-lifecycle-dates')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => page.getByTestId('account-form-0').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await shot(page, '39-account-lifecycle-dates-mobile')
+    await page.setViewportSize({ width: 1440, height: 1000 })
+
     await jump(page, 'real-estate', 're-yes')
     await expect(page.getByTestId('property-name-0')).toHaveValue('Multi-family 1')
     await expect(page.getByTestId('property-name-1')).toHaveValue('Multi-family 2')
@@ -352,34 +365,47 @@ test('December 3 visual evidence: intake, schedules, review, and pricing', async
     await elementShot(page.getByTestId('estimate-bucket-annual'), '29-annual-1099-after-filing-edit')
 
     await expect(page.locator('[data-testid^="retro-components-"]').first()).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByTestId('retro-total')).toHaveText('$28,612')
+    await expect(page.getByTestId('retro-total')).toHaveText('$28,392')
+    await expect(page.getByTestId('breakdown-account_reconciliations')).toContainText('Opened Dec 15, 2025')
+    await expect(page.getByTestId('one-time-math-retroactive_bookkeeping_2025')).toHaveText('12 months · 37 reconciliation account-months − 20%')
+    await expect(page.getByTestId('one-time-math-retroactive_bookkeeping_2026')).toHaveText('11 months · 44 reconciliation account-months − 20%')
     await page.getByTestId('retro-services-toggle').click()
     const quickbooksRetro = page.getByTestId('retro-service-quickbooks_plus')
     await expect(quickbooksRetro).toBeChecked()
     await quickbooksRetro.uncheck()
     await expect(quickbooksRetro).not.toBeChecked()
     await expect(page.getByTestId('retro-service-summary')).toHaveText('9 of 10 services included')
-    await expect(page.getByTestId('retro-total')).toHaveText('$26,956', { timeout: 15_000 })
+    await expect(page.getByTestId('retro-total')).toHaveText('$26,736', { timeout: 15_000 })
     await expect.poll(async () => {
       const [saved] = await db.select({ formData: clientIntakes.formData }).from(clientIntakes).where(eq(clientIntakes.id, intake.id))
       return ((saved?.formData as IntakeFormData | undefined)?.retroExcludedServiceKeys ?? [])
     }, { timeout: 15_000 }).toContain('quickbooks_plus')
+    await expect(page.getByTestId('price-input-retroactive_bookkeeping_2025')).toHaveValue('13844')
+    await expect(page.getByTestId('price-input-retroactive_bookkeeping_2026')).toHaveValue('12892')
     await elementShot(page.getByTestId('estimate-retro'), '30-retroactive-itemization-by-year')
     await page.getByTestId('retro-split-quarter').click()
+    for (const [period, amount] of [
+      ['2025 Q1', '3456'], ['2025 Q2', '3456'], ['2025 Q3', '3456'], ['2025 Q4', '3476'],
+      ['2026 Q1', '3516'], ['2026 Q2', '3516'], ['2026 Q3', '3516'], ['2026 Q4', '2344'],
+    ] as const) {
+      await expect(page.getByTestId(`price-input-retroactive_bookkeeping_${period}`)).toHaveValue(amount)
+    }
     await elementShot(page.getByTestId('estimate-retro'), '31-retroactive-itemization-by-quarter')
-    await expect(page.getByTestId('retro-total')).toHaveText('$26,956')
+    await expect(page.getByTestId('retro-total')).toHaveText('$26,736')
 
     await page.reload()
     await expect(page.getByTestId('question-screen')).toBeVisible()
     await jump(page, 'recurring', 'routine-scheduler')
     await page.getByTestId('continue').click()
     await expect(page.getByTestId('review-screen')).toBeVisible()
-    await expect(page.getByTestId('retro-total')).toHaveText('$26,956', { timeout: 20_000 })
+    await expect(page.getByTestId('retro-total')).toHaveText('$26,736', { timeout: 20_000 })
     await page.getByTestId('retro-services-toggle').click()
     await expect(quickbooksRetro).not.toBeChecked()
     await quickbooksRetro.check()
-    await expect(page.getByTestId('retro-total')).toHaveText('$28,612', { timeout: 15_000 })
+    await expect(page.getByTestId('retro-total')).toHaveText('$28,392', { timeout: 15_000 })
     await page.getByTestId('retro-split-year').click()
+    await expect(page.getByTestId('price-input-retroactive_bookkeeping_2025')).toHaveValue('14708')
+    await expect(page.getByTestId('price-input-retroactive_bookkeeping_2026')).toHaveValue('13684')
 
     await page.setViewportSize({ width: 390, height: 844 })
     await expect.poll(() => page.getByTestId('review-screen').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)

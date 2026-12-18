@@ -225,4 +225,48 @@ describe.skipIf(!reachable)("M7 retro cleanup billing frequency", () => {
     expect(quantity).toBe(7);
     expect(amount).toBe(560);
   });
+
+  it("bills the actual prorated monthly cleanup schedule", async () => {
+    const quote = calculateIntakeQuote(
+      {
+        legalName: "M7 Lifecycle Retro Fixture",
+        engagementType: "bookkeeping",
+        bookkeepingFrequency: "monthly",
+        bookkeepingStartDate: "2026-01-01",
+        serviceKeys: ["account_reconciliations", "retroactive_bookkeeping"],
+        retroDiscountPercent: 20,
+        accounts: [
+          { name: "Chase Checking · 1111", accountType: "checking", proofCategory: "statement", institution: "Chase", last4: "1111", statementDay: 31 },
+          { name: "Chase Checking · 2222", accountType: "checking", proofCategory: "statement", institution: "Chase", last4: "2222", statementDay: 31, openDate: "2026-09-01" },
+          { name: "Chase Checking · 3333", accountType: "checking", proofCategory: "statement", institution: "Chase", last4: "3333", statementDay: 31, closeDate: "2026-03-10" },
+        ],
+      },
+      TEST_TODAY,
+    );
+    const template = buildRecurringServicesTemplate(quote, [], [], [], {}, {}, { retroBillingFrequency: "monthly" })
+      .filter((line) => line.service_key === "retroactive_bookkeeping");
+    const [client] = await db
+      .insert(clients)
+      .values({
+        legalName: "M7 Lifecycle Retro Fixture",
+        bookkeepingFrequency: "monthly",
+        billingFrequency: "monthly",
+        monthlyCloseTier: "15",
+        bookkeepingStartDate: "2026-01-01",
+        recurringServicesTemplate: template,
+      })
+      .returning();
+
+    const gross = [50, 50, 50, 25, 25, 25, 25];
+    const net = [40, 40, 40, 20, 20, 20, 20];
+    for (let i = 0; i < 7; i++) {
+      const monthIndex = 7 + i;
+      const year = 2026 + Math.floor(monthIndex / 12);
+      const month = (monthIndex % 12) + 1;
+      await generateMonthlyInvoices(year, month, TEST_TODAY);
+      const result = await retroLines(client.id, year, month);
+      expect(result?.retro[0]).toMatchObject({ quantity: "1.00", amount: `${gross[i]}.00` });
+      expect(result?.invoice.total).toBe(`${net[i]}.00`);
+    }
+  });
 });

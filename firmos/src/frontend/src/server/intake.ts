@@ -88,6 +88,7 @@ export interface IntakeAccountInput {
    *  I3: no longer captured in intake - conversion-time concern. */
   statementDay?: number | null;
   openDate?: string | null;
+  closeDate?: string | null;
   requiresManualTransactions?: boolean;
   /**
    * 3B (01:18:40): the intake's "grant us login access" per-account flag.

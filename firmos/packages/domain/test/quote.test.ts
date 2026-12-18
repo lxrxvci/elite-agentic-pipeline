@@ -347,6 +347,64 @@ test("retro exclusions handle an empty selection and preserve cadence normalizat
   assert.equal(quarterly.totals.effectiveMonthly, 190);
 });
 
+test("retro account dates prorate full active months and reconcile discounts by month", () => {
+  const base = {
+    reportFrequency: "monthly",
+    services: [
+      { key: "bank_feed_management" },
+      { key: "account_reconciliations", quantity: 3 },
+      { key: "retroactive_bookkeeping" },
+    ],
+    retroDiscountPercent: 20,
+    retroactive: {
+      startDate: "2025-01-01",
+      currentMonth: { year: 2026, month: 1 },
+      accounts: [
+        { label: "Full year", account_type: "checking", statement_day: 31 },
+        { label: "Opened in December", account_type: "checking", statement_day: 31, open_date: "2025-12-15" },
+        { label: "Closed in February", account_type: "checking", statement_day: 31, close_date: "2025-02-10" },
+      ],
+    },
+  };
+  const quote = calculateQuote(base);
+  const months = quote.retroactive?.monthlyAmounts ?? [];
+  expectMonth(months, 0, 2, 150, 30, 120);
+  expectMonth(months, 1, 2, 150, 30, 120);
+  expectMonth(months, 2, 1, 125, 25, 100);
+  expectMonth(months, 11, 2, 150, 30, 120);
+  assert.equal(months.length, 12);
+  assert.equal(months.reduce((sum, month) => sum + month.grossAmount, 0), 1575);
+  assert.equal(months.reduce((sum, month) => sum + month.discountAmount, 0), 315);
+  assert.equal(months.reduce((sum, month) => sum + month.netAmount, 0), 1260);
+  assert.equal(quote.retroactive?.total, 1260);
+
+  const excluded = calculateQuote({
+    ...base,
+    retroactive: {
+      ...base.retroactive,
+      accounts: base.retroactive.accounts.map((account) => account.label === "Opened in December" ? { ...account, excluded: true } : account),
+    },
+  });
+  assert.equal(excluded.retroactive?.monthlyAmounts?.[11]?.reconciliationAccountCount, 1);
+  assert.equal(excluded.retroactive?.total, 1240);
+});
+
+function expectMonth(
+  months: Array<{ reconciliationAccountCount: number; grossAmount: number; discountAmount: number; netAmount: number }>,
+  index: number,
+  count: number,
+  gross: number,
+  discount: number,
+  net: number,
+) {
+  assert.deepEqual({
+    reconciliationAccountCount: months[index]?.reconciliationAccountCount,
+    grossAmount: months[index]?.grossAmount,
+    discountAmount: months[index]?.discountAmount,
+    netAmount: months[index]?.netAmount,
+  }, { reconciliationAccountCount: count, grossAmount: gross, discountAmount: discount, netAmount: net });
+}
+
 test("retroactive stays 'quoted at review' without a scope or a rate base", () => {
   const noScope = calculateQuote({ services: [{ key: "retroactive_bookkeeping" }] });
   assert.equal(noScope.lines.find((l) => l.service_key === "retroactive_bookkeeping")?.unpriced, true);

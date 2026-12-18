@@ -30,6 +30,7 @@ import type { AcceptedEstimateSnapshot, AgreementTemplate } from '@/shared/lib/e
 
 import { ConvertDialog, type StaffOption } from './convert-dialog'
 import { formatMoney } from './format'
+import { dateTextLabel } from './date-text'
 import { noteLabel } from './notes-rail'
 import { PriceEditControl } from './price-edit'
 import { QuoteEmailCompose } from './quote-email-compose'
@@ -761,10 +762,15 @@ function EstimateLineRow({
                 // reprices live).
                 const label = accountLabel(a)
                 const included = !excludedLabels.has(label.trim().toLowerCase())
+                const lifecycle = [
+                  a.openDate ? `Opened ${dateTextLabel(a.openDate) ?? a.openDate}` : null,
+                  a.closeDate ? `Closed ${dateTextLabel(a.closeDate) ?? a.closeDate}` : null,
+                ].filter((text): text is string => text != null).join(' · ')
                 if (!factorEditable) {
                   return (
                     <li key={`${a.name}-${i}`} className="text-xs text-foreground" data-testid="breakdown-account">
-                      {label}
+                      <span>{label}</span>
+                      {lifecycle !== '' && <span className="ml-2 text-muted-foreground">{lifecycle}</span>}
                     </li>
                   )
                 }
@@ -781,7 +787,10 @@ function EstimateLineRow({
                     >
                       {included && <Check className="h-2.5 w-2.5 text-firm-brand" aria-hidden />}
                     </button>
-                    <span className={cn(included ? 'text-foreground' : 'text-muted-foreground line-through')}>{label}</span>
+                    <span className="min-w-0">
+                      <span className={cn(included ? 'text-foreground' : 'text-muted-foreground line-through')}>{label}</span>
+                      {lifecycle !== '' && <span className="block text-muted-foreground">{lifecycle}</span>}
+                    </span>
                   </li>
                 )
               })}
@@ -944,6 +953,7 @@ function EstimateSection({
   const projection = buildBillingProjection(estimate.groups, estimate.oneTime, estimate.retroItems, answers, anchor, 12, {
     months: estimate.retroMonths,
     perMonth: estimate.retroPerMonth,
+    monthlyAmounts: estimate.retroMonthlyAmounts,
   })
   const [openMonths, setOpenMonths] = useState<ReadonlySet<string>>(new Set())
   const frequencyTotals = (

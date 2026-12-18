@@ -6,6 +6,7 @@ import {
   type Month,
   type Quote,
   type QuoteLine,
+  type RetroactiveMonthAmount,
   type RetroactiveQuoteComponent,
 } from '@firmos/domain'
 
@@ -264,6 +265,8 @@ export interface BucketedEstimate {
    *  Null when the retro block is unpriced. */
   retroMonths: number
   retroPerMonth: number | null
+  /** Actual net monthly cleanup amounts when lifecycle dates prorate the schedule. */
+  retroMonthlyAmounts?: { year: number; month: number; amount: number }[]
   unpricedRecurringCount: number
 }
 
@@ -274,16 +277,23 @@ function retroComponentViews(
   months: number,
   discountFactor: number,
   target: number,
+  monthlyAmounts?: RetroactiveMonthAmount[],
 ): RetroComponentView[] {
   const rows = components.map((component) => {
     const unit = component.bucket === 'annual' ? 'yr' : component.bucket === 'quarterly' ? 'qtr' : 'mo'
     const quantity = round2(component.quantity)
     const rate = component.unitPrice ?? component.cycleNet
+    const activeAccountMonths = monthlyAmounts?.reduce((sum, month) => sum + month.reconciliationAccountCount, 0) ?? 0
+    const proratedReconciliation = component.serviceKey === 'account_reconciliations' && monthlyAmounts != null
     return {
       key: component.serviceKey,
       name: component.productName,
-      detail: `${quantity === 1 ? '' : `${quantity} × `}${formatMoney(rate)}/${unit} · ${formatMoney(component.monthlyRate)}/mo × ${months} month${months === 1 ? '' : 's'}`,
-      amount: round2(component.monthlyRate * months * discountFactor),
+      detail: proratedReconciliation
+        ? `${activeAccountMonths} active account-month${activeAccountMonths === 1 ? '' : 's'} × ${formatMoney(rate)}`
+        : `${quantity === 1 ? '' : `${quantity} × `}${formatMoney(rate)}/${unit} · ${formatMoney(component.monthlyRate)}/mo × ${months} month${months === 1 ? '' : 's'}`,
+      amount: proratedReconciliation
+        ? round2(activeAccountMonths * rate * discountFactor)
+        : round2(component.monthlyRate * months * discountFactor),
     }
   })
   if (rows.length > 0) {
@@ -583,9 +593,16 @@ export function buildBucketedEstimate(quote: Quote, answers: WizardAnswers, retr
       })
     } else {
       const discountFactor = retro.discountPercent != null ? 1 - retro.discountPercent / 100 : 1
+      let monthOffset = 0
       for (const p of retroPeriods(retro.startMonth, retro.months, retroSplit)) {
-        const base = round2(p.months * retro.perMonthRate)
-        const amount = round2(base * discountFactor)
+        const monthlyAmounts = retro.monthlyAmounts?.slice(monthOffset, monthOffset + p.months)
+        const base = monthlyAmounts != null
+          ? round2(monthlyAmounts.reduce((sum, month) => sum + month.grossAmount, 0))
+          : round2(p.months * retro.perMonthRate)
+        const amount = monthlyAmounts != null
+          ? round2(monthlyAmounts.reduce((sum, month) => sum + month.netAmount, 0))
+          : round2(base * discountFactor)
+        const activeAccountMonths = monthlyAmounts?.reduce((sum, month) => sum + month.reconciliationAccountCount, 0) ?? 0
         retroItems.push({
           key: `retroactive_bookkeeping_${p.label}`,
           name: `${p.label} cleanup`,
@@ -593,15 +610,19 @@ export function buildBucketedEstimate(quote: Quote, answers: WizardAnswers, retr
           standard: base,
           overridden: false,
           unpriced: false,
-          math: `${p.months} month${p.months === 1 ? '' : 's'} × ${formatMoney(retro.perMonthRate)}/mo${retro.discountPercent != null ? ` − ${retro.discountPercent}%` : ''}`,
+          math: monthlyAmounts != null
+            ? `${p.months} month${p.months === 1 ? '' : 's'} · ${activeAccountMonths} reconciliation account-month${activeAccountMonths === 1 ? '' : 's'}${retro.discountPercent != null ? ` − ${retro.discountPercent}%` : ''}`
+            : `${p.months} month${p.months === 1 ? '' : 's'} × ${formatMoney(retro.perMonthRate)}/mo${retro.discountPercent != null ? ` − ${retro.discountPercent}%` : ''}`,
           periods: null,
           components: retroComponentViews(
             (retro.components ?? []).filter((component) => !(answers.retroExcludedServiceKeys ?? []).includes(component.serviceKey)),
             p.months,
             discountFactor,
             amount,
+            monthlyAmounts,
           ),
         })
+        monthOffset += p.months
       }
     }
   }
@@ -645,6 +666,7 @@ export function buildBucketedEstimate(quote: Quote, answers: WizardAnswers, retr
     // (discounted or overridden) total spread per cleanup month.
     retroMonths: retro?.months ?? 0,
     retroPerMonth: retro && retro.months > 0 && retro.total > 0 ? round2(retro.total / retro.months) : null,
+    retroMonthlyAmounts: retro?.monthlyAmounts?.map((month) => ({ year: month.year, month: month.month, amount: month.netAmount })),
     unpricedRecurringCount,
   }
 }
@@ -736,7 +758,11 @@ export function buildBillingProjection(
   anchor: { year: number; month: number },
   monthCount = 12,
   // M7 (A11, 10_10 00:53:32): the cleanup scope for installment spreading.
-  retroScope?: { months: number; perMonth: number | null } | null,
+  retroScope?: {
+    months: number
+    perMonth: number | null
+    monthlyAmounts?: { year: number; month: number; amount: number }[]
+  } | null,
 ): ProjectionMonth[] {
   // M7 (A11): the retro block bills up-front on the first invoice unless a
   // billing frequency was picked - then installments of 1/3/12 cleanup
@@ -746,7 +772,7 @@ export function buildBillingProjection(
   const retroPer = retroFreq === 'monthly' ? 1 : retroFreq === 'quarterly' ? 3 : retroFreq === 'annual' ? 12 : 0
   const retroInstallments =
     retroPer > 0 && retroScope != null && retroScope.months > 0 && retroScope.perMonth != null
-      ? { months: retroScope.months, perMonth: retroScope.perMonth }
+      ? { months: retroScope.months, perMonth: retroScope.perMonth, monthlyAmounts: retroScope.monthlyAmounts }
       : null
   const recurring: EstimateLine[] = groups.flatMap((g) => g.lines)
   const startMonth = (() => {
@@ -824,11 +850,14 @@ export function buildBillingProjection(
     if (retroInstallments != null && i % retroPer === 0) {
       const k = i / retroPer
       const billedMonths = Math.min(retroPer, retroInstallments.months - k * retroPer)
+      const scheduled = retroInstallments.monthlyAmounts?.slice(k * retroPer, k * retroPer + billedMonths)
       if (billedMonths > 0) {
         lines.push({
           key: 'retroactive_bookkeeping',
           name: 'Retroactive cleanup',
-          amount: round2Billing(billedMonths * retroInstallments.perMonth),
+          amount: round2Billing(scheduled != null
+            ? scheduled.reduce((sum, month) => sum + month.amount, 0)
+            : billedMonths * retroInstallments.perMonth),
           ownInvoice: false,
           note: `installment ${k + 1}`,
         })

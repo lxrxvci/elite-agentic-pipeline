@@ -20,6 +20,9 @@ import {
   type AccountCountDef,
   type QuestionDef,
 } from './registry'
+import { DateTextInput, inputCls } from './date-text-input'
+
+export { inputCls }
 
 /**
  * I3 (intake restructure, plan §1 screen 7): the per-type account count
@@ -32,9 +35,6 @@ import {
  * + proof. Every edit commits straight into the wizard answers, so autosave
  * and resume behave like any other screen.
  */
-
-export const inputCls =
-  'h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 // ── Institution dropdown + inline add-new ─────────────────────────────────
 
@@ -172,6 +172,7 @@ function AccountMiniForm({
   onAddInstitution,
   onChange,
   onRemove,
+  onDateValidityChange,
 }: {
   def: AccountCountDef
   item: IntakeAccountInput
@@ -180,6 +181,7 @@ function AccountMiniForm({
   onAddInstitution: (name: string) => Promise<InstitutionRow | null>
   onChange: (patch: Partial<IntakeAccountInput>) => void
   onRemove: () => void
+  onDateValidityChange: (field: 'openDate' | 'closeDate', valid: boolean) => void
 }) {
   const proof = item.proofCategory ?? def.defaultProof
 
@@ -271,6 +273,32 @@ function AccountMiniForm({
               </p>
             ) : null}
           </div>
+        )}
+
+        {def.askLifecycleDates && (
+          <>
+            <div>
+              <FieldLabel>Opening date (optional)</FieldLabel>
+              <DateTextInput
+                label={`Opening date ${index + 1}`}
+                value={item.openDate}
+                onChange={(iso) => onChange({ openDate: iso })}
+                onValidityChange={(valid) => onDateValidityChange('openDate', valid)}
+              />
+            </div>
+            <div>
+              <FieldLabel>Closing date (optional)</FieldLabel>
+              <DateTextInput
+                label={`Closing date ${index + 1}`}
+                value={item.closeDate}
+                onChange={(iso) => onChange({ closeDate: iso })}
+                onValidityChange={(valid) => onDateValidityChange('closeDate', valid)}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              Reconciliation is charged only for full months the account is open. Leave the dates blank if unknown.
+            </p>
+          </>
         )}
 
         {def.askLender && (
@@ -451,13 +479,43 @@ export function AccountCountScreen({
   // L1 (H4, 10_06 00:31:41): account removals confirm first - per-card X and
   // shrinking the count below entered rows alike.
   const [pendingDelete, setPendingDelete] = useState<{ name: string; remove: () => void } | null>(null)
+  const [invalidDates, setInvalidDates] = useState<Record<string, true>>({})
 
   const updateAt = (index: number, patch: Partial<IntakeAccountInput>) =>
     onCommit(items.map((item, i) => (i === index ? { ...item, ...patch } : item)))
 
-  const removeAt = (index: number) => onCommit(items.filter((_, i) => i !== index))
+  const removeAt = (index: number) => {
+    onCommit(items.filter((_, i) => i !== index))
+    setInvalidDates((current) => Object.fromEntries(Object.entries(current).flatMap(([key, value]) => {
+      const [rawIndex, field] = key.split(':')
+      const itemIndex = Number(rawIndex)
+      if (itemIndex === index) return []
+      return [[`${itemIndex > index ? itemIndex - 1 : itemIndex}:${field}`, value]]
+    })))
+  }
+
+  const dateValidityAt = (index: number, field: 'openDate' | 'closeDate', valid: boolean) => {
+    const key = `${index}:${field}`
+    setInvalidDates((current) => {
+      if (valid) {
+        const next = { ...current }
+        delete next[key]
+        return next
+      }
+      return { ...current, [key]: true }
+    })
+  }
 
   const finish = () => {
+    if (Object.keys(invalidDates).length > 0) {
+      setError('Use real opening and closing dates as MM/DD/YYYY, or leave them blank.')
+      return
+    }
+    const reversed = items.findIndex((item) => item.openDate && item.closeDate && item.closeDate < item.openDate)
+    if (reversed >= 0) {
+      setError(`Closing date for account ${reversed + 1} cannot be before its opening date.`)
+      return
+    }
     // J1: per-item completeness lives in the registry (bank + last-4 on
     // money cards, financed pick on vehicles, lender on loans).
     const itemErr = accountItemError(def, items)
@@ -491,6 +549,7 @@ export function AccountCountScreen({
                   remove: () => removeAt(i),
                 })
               }
+              onDateValidityChange={(field, valid) => dateValidityAt(i, field, valid)}
             />
           ))}
         </div>
